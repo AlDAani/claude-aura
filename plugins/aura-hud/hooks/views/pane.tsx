@@ -4,8 +4,8 @@ import type { AgentRun, AgentStatus, Flow, Look, Panel, WorkflowRun } from '../.
 
 import { MAX_FINISHED_ROWS } from '../lib/consts'
 import {
+  accentOfRun,
   bodyHeightOf,
-  compactSvg,
   COMPACT_H,
   CRAB_W,
   GROUP_BODY_H,
@@ -14,6 +14,7 @@ import {
   groupIconSvg,
   headerHeight,
   headerSvg,
+  nextPaint,
   paneWidth,
   PLANNED_H,
   plannedSvg,
@@ -25,6 +26,10 @@ import {
   rowHeightOf,
   SECTION_H,
   sectionIconSvg,
+  STRIP_CELL_W,
+  stripCrabSvg,
+  stripIconsOf,
+  stripLayout,
   TIER_EFFORT,
 } from '../lib/draw-pane'
 import { fitText, fmtCost, fmtTokens, fmtUsd, textBar } from '../lib/format'
@@ -37,8 +42,10 @@ import { plural, S } from '../lib/strings'
 import { failedPart, groupParts, groupsOf, isGroupOpen, noteOf, rowsOf, sectionsOf } from '../lib/workflows'
 import type { Group, Item, SectionNote } from '../lib/workflows'
 
+const HOVER_TINT = 'rgba(128,128,128,.12)'
+const OPEN_GLYPH = '›'
+const OPEN_W = 3
 const STATUS_GLYPH: Readonly<Record<AgentStatus, string>> = { running: '●', done: '✓', failed: '✗' }
-const STRIP_TOGGLE_W = 84
 const VIEW_LABEL = { compact: `⊟ ${S.compact}`, full: `⊞ ${S.expand}` } as const
 const OPEN = ' ▾'
 const SHUT = ' ▸'
@@ -46,7 +53,7 @@ const SECTION_GLYPH: Readonly<Record<SectionKey, string>> = { running: '●', fi
 const STRIP_GLYPHS = 30
 export const TITLE_SIZE = 16
 
-type Chrome = { toggle: RenderChildren; iconOf: (key: SectionKey) => RenderChildren }
+type Chrome = { iconOf: (key: SectionKey) => RenderChildren }
 
 export const stateWord = (status: AgentStatus): string =>
   status === 'running' ? S.isRunning : status === 'failed' ? S.isFailed : S.isFinished
@@ -86,6 +93,7 @@ export type PaneActions = {
 }
 
 export const paneTree = (ui: Elements[RenderSurface], v: PaneView, act: PaneActions) => {
+  nextPaint(v.surface)
   const { Box, Text, Button } = ui
   const { list, at } = v
   const f = v.flow
@@ -113,22 +121,28 @@ export const paneTree = (ui: Elements[RenderSurface], v: PaneView, act: PaneActi
     const isShut = isFolded(p, key)
     const isFirst = key === firstKey
     return (
-      <Box key={`h-${key}`} flexDirection="row" justifyContent="space-between" alignItems="center" marginTop={isFirst ? 0 : 'xs'}>
+      <Box
+        key={`h-${key}`}
+        flexDirection="row"
+        justifyContent="space-between"
+        alignItems="center"
+        marginTop={isFirst || !isDesktop ? 'xs' : 'md'}
+        marginBottom={isDesktop ? 'xs' : 0}
+      >
         <Box flexDirection="row" alignItems="center" gap={isDesktop ? 0 : 1}>
           {chrome.iconOf(key)}
           <Button key={`section-${key}`} plain onPress={() => act.toggleSection(key)}>
-            <Text bold>{label}</Text>
-            <Text dimColor>{` · ${count}${isShut ? SHUT : OPEN}`}</Text>
+            <Text bold dimColor>
+              {label}
+            </Text>
+            <Text dimColor>{` ${count}${isShut ? SHUT : OPEN}`}</Text>
           </Button>
         </Box>
-        <Box flexDirection="row" alignItems="center" gap="sm">
-          {isShut && note ? (
-            <Text dimColor wrap="truncate-end">
-              {note.failed ? <Text color="error">{`${note.failed} ${S.isFailed} · `}</Text> : null}≈{fmtCost(note.cost)}
-            </Text>
-          ) : null}
-          {isFirst ? chrome.toggle : null}
-        </Box>
+        {isShut && note ? (
+          <Text dimColor wrap="truncate-end">
+            {note.failed ? <Text color="error">{`${note.failed} ${S.isFailed} · `}</Text> : null}≈{fmtCost(note.cost)}
+          </Text>
+        ) : null}
       </Box>
     )
   }
@@ -155,9 +169,8 @@ export const paneTree = (ui: Elements[RenderSurface], v: PaneView, act: PaneActi
   )
   const body = (itemOf: (it: Item) => RenderChildren, plannedOne: (n: number) => RenderChildren, chrome: Chrome): RenderChildren[] => [
     isEmpty && (
-      <Box key="h-empty" flexDirection="row" justifyContent="space-between" alignItems="center">
+      <Box key="h-empty" flexDirection="row" alignItems="center" marginTop="xs">
         <Text dimColor>{S.empty}</Text>
-        {chrome.toggle}
       </Box>
     ),
     sections.running.length > 0 && sectionHead('running', S.running, running.length, noteOf(sections.running), chrome),
@@ -172,23 +185,46 @@ export const paneTree = (ui: Elements[RenderSurface], v: PaneView, act: PaneActi
   if (isDesktop && 'Svg' in ui) {
     const { Svg } = ui
     const W = paneWidth(v.bodyColumns)
+    const palette = paletteOf(lookId)
     const viewToggle = (
       <Button
         key="compact"
         plain
         dimColor
+        hover={{ dimColor: false }}
         label={p.isCompact ? VIEW_LABEL.full : VIEW_LABEL.compact}
         onPress={act.toggleCompact}
       />
     )
     const runRow = (a: AgentRun, width: number) => {
       const bodyW = width - CRAB_W
+      const name = a.description || a.type
       return (
-        <Box key={a.id} flexDirection="row">
-          <Svg source={rowCrabSvg(a, lookId)} alt={`${tierOf(a.type)} crab`} width={CRAB_W} height={rowHeightOf(a)} />
-          <Box flexDirection="column" flexGrow={1}>
-            {titleOf(a, bodyW - 8)}
-            <Svg source={rowDetailsSvg(bodyW, a, at, lookId)} alt={rowAlt(a)} width={bodyW} height={bodyHeightOf(a)} />
+        <Box key={`row-${a.id}`} flexDirection="row" hover={{ backgroundColor: HOVER_TINT }}>
+          <Svg source={rowCrabSvg(a, lookId, at)} alt={`${tierOf(a.type)} crab, ${stateWord(a.status)}`} width={CRAB_W} height={rowHeightOf(a)} />
+          <Box flexDirection="column" flexGrow={1} paddingTop="xs">
+            <Box flexDirection="row" alignItems="center">
+              <Box flexDirection="row" flexGrow={1}>
+                <Text bold wrap="truncate-end">
+                  {fitText(name, TITLE_SIZE, bodyW - OPEN_W * 8 - 8)}
+                </Text>
+              </Box>
+              {a.agentId ? (
+                <Box flexDirection="row" width={OPEN_W} justifyContent="center">
+                  <Button
+                    key={`open-${a.id}`}
+                    plain
+                    dimColor
+                    label={name}
+                    hover={{ color: tierHex(palette, accentOfRun(a)), dimColor: false, bold: true }}
+                    onPress={() => act.openRun(a.id)}
+                  >
+                    {OPEN_GLYPH}
+                  </Button>
+                </Box>
+              ) : null}
+            </Box>
+            <Svg source={rowDetailsSvg(bodyW, a, lookId)} alt={rowAlt(a)} width={bodyW} height={bodyHeightOf(a)} />
           </Box>
         </Box>
       )
@@ -200,11 +236,11 @@ export const paneTree = (ui: Elements[RenderSurface], v: PaneView, act: PaneActi
       const bodyW = W - CRAB_W
       return (
         <Box key={`wf-${g.id}`} flexDirection="column">
-          <Box key={`wf-head-${g.id}`} flexDirection="row">
+          <Box key={`wf-head-${g.id}`} flexDirection="row" hover={{ backgroundColor: HOVER_TINT }}>
             <Svg source={groupIconSvg(g.tone, rows.length > 0, lookId)} alt={S.workflowWord} width={CRAB_W} height={GROUP_H} />
-            <Box flexDirection="column" flexGrow={1}>
+            <Box flexDirection="column" flexGrow={1} paddingTop="xs">
               {groupTitle(g, isOpen, bodyW - 24)}
-              <Svg source={groupBodySvg(bodyW, g, at, lookId)} alt={groupAlt(g)} width={bodyW} height={GROUP_BODY_H} />
+              <Svg source={groupBodySvg(bodyW, g, lookId)} alt={groupAlt(g)} width={bodyW} height={GROUP_BODY_H} />
             </Box>
           </Box>
           {rows.length > 0 && (
@@ -238,28 +274,60 @@ export const paneTree = (ui: Elements[RenderSurface], v: PaneView, act: PaneActi
     }
 
     if (p.isCompact) {
+      const icons = stripIconsOf(list, planned)
+      const strip = stripLayout(W, VIEW_LABEL.full, icons.length, t, v.total, v.context)
+      const shown = icons.slice(0, strip.fit)
+      const more = icons.length - shown.length
       return (
-        <Box key="strip" flexDirection="row" justifyContent="space-between" alignItems="center">
-          <Svg
-            source={compactSvg(W - STRIP_TOGGLE_W, list, planned, t, v.total, v.context, lookId, at)}
-            alt={`${list.length} ${plural(list.length, 'agent', 'agents')}, ${summary}`}
-            width={W - STRIP_TOGGLE_W}
-            height={COMPACT_H}
-          />
-          {viewToggle}
+        <Box key="strip" flexDirection="row" alignItems="center" justifyContent="space-between" gap="md">
+          <Box flexDirection="row" alignItems="center" gap="md" flexGrow={1}>
+            {shown.length > 0 && (
+              <Box flexDirection="row" alignItems="center" flexShrink={0}>
+                {shown.map(ic => (
+                  <Svg key={`crab-${ic.key}`} source={stripCrabSvg(ic, lookId, at)} alt={ic.alt} width={STRIP_CELL_W} height={COMPACT_H} />
+                ))}
+                {more > 0 && (
+                  <Box marginLeft="xs">
+                    <Text dimColor size="footnote" tabular>
+                      +{more}
+                    </Text>
+                  </Box>
+                )}
+              </Box>
+            )}
+            {isEmpty ? (
+              <Text dimColor size="footnote">
+                {S.empty}
+              </Text>
+            ) : strip.summary.length > 0 ? (
+              <Text dimColor size="footnote" tabular wrap="truncate-end">
+                {strip.summary.map((part, n) => (
+                  <Text key={`sum-${n}`} color={part.isHot ? 'error' : undefined}>
+                    {n ? ` · ${part.text}` : part.text}
+                  </Text>
+                ))}
+              </Text>
+            ) : null}
+          </Box>
+          <Box flexShrink={0}>{viewToggle}</Box>
         </Box>
       )
     }
     return (
       <Box flexDirection="column">
+        <Box key="head" flexDirection="row" justifyContent="space-between" alignItems="center" marginBottom="xs">
+          <Text bold wrap="truncate-end">
+            {title}
+          </Text>
+          {viewToggle}
+        </Box>
         <Svg
-          source={headerSvg(W, title, t, v.total, v.context, lookId)}
+          source={headerSvg(W, '', t, v.total, v.context, lookId)}
           alt={title ? `${title}: ${summary}` : summary}
           width={W}
-          height={headerHeight(W, title, v.total, v.context)}
+          height={headerHeight(W, '', v.total, v.context)}
         />
         {body(itemOf, plannedOne, {
-          toggle: viewToggle,
           iconOf: key => <Svg source={sectionIconSvg(key, lookId)} alt={key} width={CRAB_W} height={SECTION_H} />,
         })}
       </Box>
@@ -382,7 +450,6 @@ export const paneTree = (ui: Elements[RenderSurface], v: PaneView, act: PaneActi
       ) : (
         <Box flexDirection="column" marginTop={1}>
           {body(itemText, plannedText, {
-            toggle: null,
             iconOf: key => (
               <Text color={key === 'running' ? tierHex(palette, 'heavy') : key === 'finished' ? 'success' : undefined} dimColor={key === 'planned'}>
                 {SECTION_GLYPH[key]}

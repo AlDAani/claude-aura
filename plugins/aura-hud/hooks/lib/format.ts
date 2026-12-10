@@ -5,15 +5,19 @@ export const xml = (s: string): string => s.replace(/[&<>"]/g, c => XML[c] ?? c)
 export const fmtTokens = (n: number): string =>
   n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : `${Math.round(n)}`
 
-export const fmtCost = (usd: number): string => `$${usd < 10 ? usd.toFixed(2) : usd.toFixed(1)}`
+export const fmtCost = (usd: number): string => `$${Number(usd.toFixed(2)) < 100 ? usd.toFixed(2) : usd.toFixed(0)}`
 
 export const fmtUsd = (usd: number): string => `$${usd.toFixed(2)}`
 
-const NARROW = /[\s.,:;'|!il1()[\]]/
-const WIDE = /[A-ZА-ЯЁmwшщжюМШЩЖЮ@%]/
+const EMOJI = /\p{Extended_Pictographic}/u
+const NARROW = /[·\s.,:;'|!il()[\]]/
+const WIDEST = /[WШЩЖЮ]/
+const WIDER = /[MmМФЫ@]/
+const WIDE = /[A-ZА-ЯЁwшщжюыфм%]/
 const ELLIPSIS_EM = 0.56
 
-const charEm = (ch: string): number => (NARROW.test(ch) ? 0.3 : WIDE.test(ch) ? 0.72 : 0.56)
+const charEm = (ch: string): number =>
+  EMOJI.test(ch) ? 1.1 : NARROW.test(ch) ? 0.3 : WIDEST.test(ch) ? 0.96 : WIDER.test(ch) ? 0.84 : WIDE.test(ch) ? 0.72 : 0.56
 
 export const textWidth = (s: string, size: number): number => {
   let em = 0
@@ -28,13 +32,17 @@ export const fitText = (s: string, size: number, maxW: number): string => {
   let at = 0
   for (const ch of s) {
     const next = em + charEm(ch)
-    if (next > limit) return s.slice(0, cut) + '…'
+    if (next > limit) return s.slice(0, cut).replace(/[\s.,:;·-]+$/, '') + '…'
     if (next + ELLIPSIS_EM <= limit) cut = at + ch.length
     em = next
     at += ch.length
   }
   return s
 }
+
+const BOLD_EM = 1.08
+
+export const fitBold = (s: string, size: number, maxW: number): string => fitText(s, size * BOLD_EM, maxW)
 
 const MONO_EM = 0.62
 

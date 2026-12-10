@@ -390,18 +390,21 @@ test('each section header folds its own section and says what it hides', async (
   }
 })
 
-test('the view switch says what it does and sits at the end of the first row under the totals', async ($, on) => {
+test('the view switch says what it does and sits at the top right in both views', async ($, on) => {
   mock.clock(on, { now: 1_000 })
   on('ui.open', () => PLACED)
   on('agent.spawn', () => ({ agentId: 'a1', model: 'claude-opus-5-5' }))
   await $.agent.spawn({ ...SPAWN, description: 'Map the code', subagentType: 'Explore', tool_use_id: 't1' })
   const desktop = await $.ui.mount({ plugin: PLUGIN, surface: 'desktop', component: 'Pane', requestId: PANE, props: PANE_PROPS })
   expect((await desktop.find({ key: 'compact' }))?.props.label).toBe('⊟ Compact')
-  expect(JSON.stringify(await desktop.find({ key: 'h-running' }))).toContain('⊟ Compact')
+  expect(JSON.stringify(await desktop.find({ key: 'head' }))).toContain('⊟ Compact')
+  expect(JSON.stringify(await desktop.find({ key: 'h-running' }))).not.toContain('⊟ Compact')
   await desktop.press({ key: 'compact' })
   expect((await desktop.find({ key: 'compact' }))?.props.label).toBe('⊞ Expand')
-  expect(JSON.stringify(await desktop.drawn())).not.toContain('Map the code')
+  expect(JSON.stringify(await desktop.find({ key: 'strip' }))).toContain('⊞ Expand')
+  expect(JSON.stringify(await desktop.drawn())).not.toContain('"key":"row-')
   await desktop.press({ key: 'compact' })
+  expect(JSON.stringify(await desktop.drawn())).toContain('"key":"row-')
   await desktop.unmount()
   const terminal = await $.ui.mount({ plugin: PLUGIN, surface: 'terminal', component: 'Pane', requestId: PANE, props: PANE_PROPS })
   expect((await terminal.find({ key: 'compact' }))?.props.label).toBe('Compact')
@@ -419,9 +422,12 @@ test('controls highlight on hover without underlines, and section headers carry 
     const ui = await $.ui.mount({ plugin: PLUGIN, surface, component: 'Pane', requestId: PANE, props: PANE_PROPS })
     expect(JSON.stringify(await ui.drawn())).not.toContain('underline')
     expect(JSON.stringify(await ui.find({ key: 'h-running' }))).toContain(surface === 'desktop' ? 'class=\\"th\\"' : '●')
-    expect((await ui.find({ key: 'section-running' }))?.text).toContain('Running · 1 ▾')
+    expect((await ui.find({ key: 'section-running' }))?.text).toContain('Running 1 ▾')
+    if (surface === 'desktop') {
+      expect(JSON.stringify(await ui.find({ key: 'open-a1' }))).toContain('›')
+    }
     await ui.press({ key: 'section-running' })
-    expect((await ui.find({ key: 'section-running' }))?.text).toContain('Running · 1 ▸')
+    expect((await ui.find({ key: 'section-running' }))?.text).toContain('Running 1 ▸')
     await ui.press({ key: 'section-running' })
     await ui.unmount()
   }

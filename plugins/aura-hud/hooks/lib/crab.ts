@@ -3,6 +3,7 @@ import type { Tier } from '../../types'
 import { importedCostumes } from './generated-costumes'
 import { tierClass } from './palette'
 import type { Costume } from './runs'
+import { stableIndex } from './runs'
 
 const CLAY = '#d97757'
 const INK = '#1f1e1d'
@@ -63,8 +64,8 @@ const crabBody = (f: Fill, armFront = 0, armGroup?: string): void => {
   f(7, 10, 16, 12, CLAY)
   f(3, 14, 4, 4, CLAY)
   f(23, 14 + armFront, 4, 4, CLAY, armGroup)
-  f(9, 12, 2, 2, INK)
-  f(19, 12, 2, 2, INK)
+  f(9, 12, 2, 2, INK, 'ey')
+  f(19, 12, 2, 2, INK, 'ey')
   f(7, 22, 2, 4, CLAY, 'la')
   f(17, 22, 2, 4, CLAY, 'la')
   f(11, 22, 2, 4, CLAY, 'lb')
@@ -255,53 +256,75 @@ export const crab = (
   `<g transform="translate(${x},${y}) scale(${scale})"${isDim ? ' opacity="0.45"' : ''} shape-rendering="crispEdges">` +
   `<g class="c-${costume}${isWalking ? ' run' : ''}">${innerOf(costume, accent)}</g></g>`
 
-const WALK =
-  '.run{animation:hop 1s cubic-bezier(.3,0,.3,1) infinite}' +
-  '.run .la{animation:st .5s steps(1) infinite}.run .lb{animation:st .5s steps(1) infinite -.25s}.run g{transform-box:fill-box}' +
-  '@keyframes hop{0%,45%,100%{transform:translateY(0)}20%{transform:translateY(-3px)}}@keyframes st{50%{transform:translateY(-1px)}}'
+export const LOOP_MS = 4800
+const TICK_MS = 100
 
-const BLINK = '@keyframes blink{50%{opacity:.15}}'
+export const crabPhase = (id: string, at: number): number =>
+  (((at + stableIndex(id, LOOP_MS / TICK_MS) * TICK_MS) % LOOP_MS) + LOOP_MS) % LOOP_MS
+
+const loop = (name: string, ms: number): string => `${name} ${ms / 1000}s steps(1) infinite`
+
+const keys = (name: string, frames: readonly (readonly [number, string])[], ms = LOOP_MS): string =>
+  `@keyframes ${name}{${frames.map(([t, v]) => `${+((t / ms) * 100).toFixed(3)}%{transform:${v}}`).join('')}}`
+
+const UP = (n: number): string => (n ? `translateY(${-n}px)` : 'none')
+
+const WALK =
+  `.run{animation:${loop('hop', LOOP_MS)}}.run g{transform-box:fill-box}` +
+  `.run .bd{animation:${loop('sq', LOOP_MS)}}` +
+  `.run .ey{transform-origin:50% 100%;animation:${loop('bl', LOOP_MS)}}` +
+  `.run .la{animation:${loop('sa', 800)}}.run .lb{animation:${loop('sb', 800)}}` +
+  keys('hop', [[0, UP(0)], [1500, UP(1)], [1600, UP(2)], [1800, UP(1)], [1900, UP(0)], [3900, UP(1)], [4100, UP(0)]]) +
+  keys('sq', [[0, 'none'], [1400, 'translateY(1px)'], [1500, 'none'], [1900, 'translateY(1px)'], [2000, 'none'], [4100, 'translateY(1px)'], [4200, 'none']]) +
+  keys('bl', [[0, 'none'], [3000, 'scaleY(.5)'], [3100, 'none']]) +
+  keys('sa', [[0, 'none'], [400, UP(1)]], 800) +
+  keys('sb', [[0, UP(1)], [400, 'none']], 800)
+
+const FADE = '@keyframes blink{0%{opacity:1}50%{opacity:.15}}'
 
 const REDUCED = '@media (prefers-reduced-motion: reduce){.run,.run g{animation:none!important}}'
 
 const PROPS: Readonly<Record<string, string>> = {
   fable:
-    '.c-fable.run{animation:float 1s ease-in-out infinite}' +
+    `.c-fable.run{animation:${loop('float', LOOP_MS)}}` +
     '.c-fable.run .la,.c-fable.run .lb,.c-fable.run .bd{animation:none}' +
-    '.c-fable.run .ant{animation:blink 1s steps(1) infinite}.c-fable.run .star{animation:blink .5s steps(1) infinite -.25s}' +
-    '@keyframes float{50%{transform:translateY(-2px)}}',
+    `.c-fable.run .ant{animation:${loop('blink', 1200)}}.c-fable.run .star{animation:${loop('blink', 800)}}` +
+    keys('float', [[0, UP(0)], [1200, UP(1)], [2400, UP(2)], [3600, UP(1)]]),
   heavy:
-    '.c-heavy.run .it{animation:scan 1s steps(1) infinite}.c-heavy.run .gl{animation:blink 1s steps(1) infinite -.5s}' +
-    '@keyframes scan{25%{transform:translate(-1px,1px)}50%{transform:translate(-2px,2px)}75%{transform:translate(-1px,1px)}}',
+    `.c-heavy.run .it{animation:${loop('scan', 2400)}}.c-heavy.run .gl{animation:${loop('blink', 1200)}}` +
+    keys('scan', [[0, 'none'], [600, 'translate(-1px,1px)'], [1200, 'translate(-2px,2px)'], [1800, 'translate(-1px,1px)']], 2400),
   careful:
-    '.c-careful.run .it{transform-origin:100% 100%;animation:twist .5s ease-in-out infinite}' +
-    '@keyframes twist{50%{transform:rotate(-35deg)}}',
+    `.c-careful.run .it{transform-origin:50% 50%;animation:${loop('twist', 1200)}}` +
+    keys('twist', [[0, 'none'], [600, 'scaleX(-1)']], 1200),
   medium:
-    '.c-medium.run .pan{transform-origin:0 50%;animation:tilt 1s ease-in-out infinite}' +
-    '.c-medium.run .egg{animation:flip 1s ease-in-out infinite}' +
-    '@keyframes tilt{20%,40%{transform:rotate(-12deg)}}@keyframes flip{30%{transform:translateY(-5px) scaleY(-1)}60%{transform:translateY(0)}}',
+    `.c-medium.run .pan{animation:${loop('tilt', 2400)}}.c-medium.run .egg{animation:${loop('flip', 2400)}}` +
+    keys('tilt', [[0, 'none'], [200, UP(1)], [300, 'none']], 2400) +
+    keys('flip', [[0, 'none'], [300, UP(2)], [400, UP(4)], [500, UP(5)], [700, UP(4)], [800, UP(2)], [900, 'none']], 2400),
   light:
-    '.c-light.run .la{animation-duration:.25s}.c-light.run .lb{animation-duration:.25s;animation-delay:-.125s}' +
-    '.c-light.run .flag{transform-origin:0 50%;animation:wave .25s steps(1) infinite}' +
-    '@keyframes wave{50%{transform:skewY(-12deg) scaleX(.85)}}',
+    `.c-light.run .la{animation:${loop('sa', 400)}}.c-light.run .lb{animation:${loop('sb', 400)}}` +
+    `.c-light.run .flag{transform-origin:0 50%;animation:${loop('wave', 800)}}` +
+    keys('wave', [[0, 'none'], [400, 'scaleX(.75)']], 800),
   explore:
-    '.c-explore.run .it{transform-origin:50% 100%;animation:fence .5s ease-in-out infinite}' +
-    '@keyframes fence{50%{transform:rotate(25deg)}}',
+    `.c-explore.run .it{animation:${loop('fence', 2400)}}` +
+    keys('fence', [[0, 'none'], [1200, UP(1)], [1300, UP(2)], [1600, UP(1)], [1700, 'none']], 2400),
   other: '',
 }
 
 const animatedAs = (costume: Costume): Costume => LEGACY_COSTUME_ART[costume] ?? costume
 
-export const crabCss = (walking: Iterable<Costume>): string => {
+const phaseCss = (phaseMs: number): string =>
+  phaseMs > 0 ? `.run,.run *{animation-delay:-${(phaseMs / 1000).toFixed(3)}s!important}` : ''
+
+export const crabCss = (walking: Iterable<Costume>, phaseMs = 0): string => {
   const kinds = new Set(walking)
   if (!kinds.size) return ''
   const animatedKinds = new Set([...kinds].map(animatedAs))
-  const blink = animatedKinds.has('fable') || animatedKinds.has('heavy') ? BLINK : ''
+  const blink = animatedKinds.has('fable') || animatedKinds.has('heavy') ? FADE : ''
   const propCss = [...kinds]
     .map(costume => {
       const original = animatedAs(costume)
       return (PROPS[original] ?? '').replaceAll(`.c-${original}`, `.c-${costume}`)
     })
     .join('')
-  return WALK + propCss + blink + REDUCED
+  return WALK + propCss + blink + phaseCss(phaseMs) + REDUCED
 }

@@ -6,8 +6,8 @@ import type { AgentRun } from '../types'
 
 import { importedCostumes } from '../hooks/lib/generated-costumes'
 import {
+  CRAB_W,
   bodyHeightOf,
-  compactSvg,
   DONE_H,
   groupBodySvg,
   headerHeight,
@@ -16,12 +16,18 @@ import {
   plannedSvg,
   railOf,
   ROW_H,
+  nextPaint,
   rowCrabSvg,
   rowDetailsSvg,
   rowHeightOf,
+  stripCrabSvg,
+  stripIconsOf,
+  stripLayout,
+  summaryText,
 } from '../hooks/lib/draw-pane'
+import { crabPhase, LOOP_MS } from '../hooks/lib/crab'
 import { blank, label, merge, readProgress, readStep } from '../hooks/lib/flow'
-import { fitText, textWidth } from '../hooks/lib/format'
+import { fitBold, fitText, fmtCost, textWidth } from '../hooks/lib/format'
 import { toolsHeight, toolsSvg } from '../hooks/lib/draw-history'
 import { historyOf, toolName } from '../hooks/lib/history'
 import type { ToolItem } from '../hooks/lib/history'
@@ -154,21 +160,21 @@ describe('labels and crew', () => {
 describe('drawing', () => {
   test('agent rows are small and cached', () => {
     const a = run({ status: 'done', endedAt: 5_000 })
-    const first = rowDetailsSvg(558, a, 9_000, 'chatgpt')
+    const first = rowDetailsSvg(558, a, 'chatgpt')
     expect(first.length).toBeLessThan(6_000)
-    expect(rowDetailsSvg(558, a, 12_000, 'chatgpt')).toBe(first)
+    expect(rowDetailsSvg(558, a, 'chatgpt')).toBe(first)
   })
 
   test('a finished run drops its last step report, a failed one keeps it', () => {
     const reported = { stepDone: 4, stepTotal: 6, stepNote: 'Run verify', endedAt: 5_000 }
-    expect(rowDetailsSvg(558, run({ ...reported, status: 'done' }), 9_000, 'claude')).not.toContain('4/6')
-    expect(rowDetailsSvg(558, run({ ...reported, status: 'failed' }), 9_000, 'claude')).toContain('4/6 · Run verify')
-    expect(rowDetailsSvg(558, run({ ...reported, status: 'running', endedAt: undefined }), 9_000, 'claude')).toContain('4/6 · Run verify')
+    expect(rowDetailsSvg(558, run({ ...reported, status: 'done' }), 'claude')).not.toContain('4/6')
+    expect(rowDetailsSvg(558, run({ ...reported, status: 'failed' }), 'claude')).toContain('4/6 · Run verify')
+    expect(rowDetailsSvg(558, run({ ...reported, status: 'running', endedAt: undefined }), 'claude')).toContain('4/6 · Run verify')
   })
 
   test('a still crab carries no animation css', () => {
-    expect(rowCrabSvg(run({ status: 'done', endedAt: 5_000 }), 'claude')).not.toContain('@keyframes st')
-    expect(rowCrabSvg(run({}), 'claude')).toContain('@keyframes st')
+    expect(rowCrabSvg(run({ status: 'done', endedAt: 5_000 }), 'claude', 0)).not.toContain('@keyframes sa')
+    expect(rowCrabSvg(run({}), 'claude', 0)).toContain('@keyframes sa')
   })
 
   test('imported art uses safe runtime bounds and keeps the canonical crab plus its tier CSS', () => {
@@ -191,25 +197,28 @@ describe('drawing', () => {
       expect(accents).toBeGreaterThanOrEqual(2)
       expect(accents * 3).toBeLessThanOrEqual(cells * 2)
     }
-    const icon = rowCrabSvg(run({ type: 'general-purpose', model: 'claude-fable-5-1', costume: 'fable-wizard' }), 'claude')
+    const icon = rowCrabSvg(run({ type: 'general-purpose', model: 'claude-fable-5-1', costume: 'fable-wizard' }), 'claude', 0)
     expect(icon).toContain('M7 10h16v12h-16z')
     expect(icon).toContain('.tf{fill:')
   })
 
   test('the costume accent of a worker wears its own tier colour', () => {
-    const worker = rowCrabSvg(run({ type: 'aura-flow:aura-careful', model: 'claude-fable-5-1', costume: 'fable-wizard' }), 'claude')
+    const worker = rowCrabSvg(run({ type: 'aura-flow:aura-careful', model: 'claude-fable-5-1', costume: 'fable-wizard' }), 'claude', 0)
     expect(worker).toContain('<path class="tc"')
     expect(worker).toContain('.tc{fill:')
     expect(worker).not.toContain('.tf{fill:')
   })
 
   test('each drawing carries only the colour rules it uses', () => {
-    const finished = rowDetailsSvg(500, run({ status: 'done', endedAt: 5_000 }), 9_000, 'claude')
+    const finished = rowDetailsSvg(500, run({ status: 'done', endedAt: 5_000 }), 'claude')
     expect(finished).not.toContain('.k{')
     expect(finished).not.toContain('.no{')
     expect(finished).not.toContain('.er{')
-    expect(finished).toContain('.ok{')
-    expect(rowCrabSvg(run({ status: 'done', endedAt: 5_000 }), 'claude')).not.toContain('font-family')
+    expect(finished).not.toContain('.live')
+    const crab = rowCrabSvg(run({ status: 'done', endedAt: 5_000 }), 'claude', 0)
+    expect(crab).toContain('.go{')
+    expect(crab).not.toContain('.er{')
+    expect(crab).not.toContain('font-family')
   })
 
   test('the header adds a session tile once the session total is known', () => {
@@ -224,101 +233,203 @@ describe('drawing', () => {
 
   test('the header shows the main session context, in red once it runs high', () => {
     const totals = { cost: 5.16, tokens: 14_500_000 }
+    const rowsOf = (svg: string): number => new Set([...svg.matchAll(/y="([\d.]+)" font-size="[\d.]+" font-weight="600">/g)].map(m => m[1])).size
     const calm = headerSvg(472, '', totals, 18.5, 34, 'claude')
     expect(calm).toContain('>Main context<')
-    expect(calm).toContain('class="t" x="')
     expect(calm).toMatch(/class="t" x="[\d.]+" y="[\d.]+" font-size="[\d.]+" font-weight="600">34%</)
-    expect((calm.match(/class="tile"/g) ?? []).length).toBe(4)
+    expect((calm.match(/class="tile ln"/g) ?? []).length).toBe(1)
     expect(calm).not.toContain('>Time<')
-    expect(new Set([...calm.matchAll(/class="tile" x="[\d.]+" y="([\d.]+)"/g)].map(m => m[1])).size).toBe(1)
+    expect(rowsOf(calm)).toBe(1)
     const hot = headerSvg(472, '', totals, 18.5, 91, 'claude')
     expect(hot).toMatch(/class="er" x="[\d.]+" y="[\d.]+" font-size="[\d.]+" font-weight="600">91%</)
-    expect(new Set([...headerSvg(300, '', totals, 18.5, 34, 'claude').matchAll(/class="tile" x="[\d.]+" y="([\d.]+)"/g)].map(m => m[1])).size).toBe(2)
+    expect(hot).toMatch(/<rect class="er" x="[\d.]+" y="[\d.]+" width="[\d.]+" height="4"/)
+    expect(rowsOf(headerSvg(300, '', totals, 18.5, 34, 'claude'))).toBe(2)
   })
 
-  test('a narrow header wraps its tiles instead of squeezing the numbers', () => {
+  test('a narrow header wraps its cells instead of squeezing the numbers', () => {
     const totals = { cost: 5.16, tokens: 14_500_000 }
     for (const W of [240, 359, 360, 600]) {
       const svg = headerSvg(W, 'Aura flow', totals, 12_345.67, null, 'claude')
-      const widths = [...svg.matchAll(/class="tile" x="[\d.]+" y="[\d.]+" width="([\d.]+)"/g)].map(m => Number(m[1]))
-      const values = [...svg.matchAll(/font-size="([\d.]+)" font-weight="600">([^<]+)</g)].slice(1)
-      expect(widths.length).toBe(3)
+      const values = [...svg.matchAll(/x="([\d.]+)" y="([\d.]+)" font-size="([\d.]+)" font-weight="600">([^<]+)</g)]
+        .slice(1)
+        .map(([, x, y, size, value]) => ({ x: Number(x), y: Number(y), size: Number(size), value: value ?? '' }))
       expect(values.length).toBe(3)
-      values.forEach(([, size, value], i) => {
-        expect(Number(size)).toBeGreaterThanOrEqual(12)
-        expect(textWidth(value ?? '', Number(size))).toBeLessThanOrEqual((widths[i] ?? 0) - 18 + 0.01)
-      })
+      for (const cell of values) {
+        const next = values.filter(o => o.y === cell.y && o.x > cell.x).map(o => o.x)
+        const edge = (next.length ? Math.min(...next) : W + 12) - 24
+        expect(cell.size).toBeGreaterThanOrEqual(12)
+        expect(cell.x + textWidth(cell.value, cell.size)).toBeLessThanOrEqual(edge + 0.01)
+      }
       expect(svg).toContain(`height="${headerHeight(W, 'Aura flow', 12_345.67, null)}"`)
     }
     expect(headerHeight(240, 'Aura flow', 1, null)).toBeGreaterThan(headerHeight(600, 'Aura flow', 1, null))
-    expect(headerHeight(600, 'Aura flow', null, null)).toBe(72)
+    expect(headerHeight(600, 'Aura flow', null, null)).toBe(86)
   })
 
   test('the compact strip carries the session total and leaves room for it', () => {
     const totals = { cost: 1, tokens: 1_000 }
-    const runs = Array.from({ length: 30 }, (_, i) => run({ id: `r${i}`, status: 'done', endedAt: 5_000 }))
-    const strip = compactSvg(600, runs, [], totals, 250.47, 34, 'claude', 9_000)
-    expect(strip).toContain('session $250.47 · main ctx 34%')
-    const crabs = (svg: string): number => (svg.match(/transform="translate\(/g) ?? []).length
-    expect(crabs(strip)).toBeLessThan(crabs(compactSvg(600, runs, [], totals, null, null, 'claude', 9_000)))
+    const strip = stripLayout(600, '⊞ Expand', 30, totals, 250.47, 34)
+    expect(summaryText(strip.summary)).toContain('session $250.47 · main ctx 34%')
+    expect(strip.fit).toBeLessThan(stripLayout(600, '⊞ Expand', 30, totals, null, null).fit)
   })
 
-  test('the compact strip drops the least needed totals before its crabs run into them', () => {
+  test('the compact strip drops the least needed totals before its crabs, and keeps a hot context', () => {
     const totals = { cost: 17.74, tokens: 4_400_000 }
-    const runs = Array.from({ length: 11 }, (_, i) => run({ id: `r${i}`, agentId: `r${i}` }))
-    const crabs = (svg: string): number => (svg.match(/transform="translate\(/g) ?? []).length
-    const narrow = compactSvg(300, runs, [], totals, 17.07, 22, 'claude', 0)
-    expect(narrow).not.toContain('4.4M')
-    expect(narrow).toContain('main ctx 22%')
-    expect(crabs(narrow)).toBeGreaterThanOrEqual(2)
-    expect(compactSvg(600, runs, [], totals, 17.07, 22, 'claude', 0)).toContain('≈$17.74 · 4.4M · session $17.07 · main ctx 22%')
+    const narrow = stripLayout(300, '⊞ Expand', 11, totals, 17.07, 22)
+    expect(summaryText(narrow.summary)).not.toContain('4.4M')
+    expect(narrow.fit).toBeGreaterThanOrEqual(2)
+    expect(summaryText(stripLayout(900, '⊞ Expand', 11, totals, 17.07, 22).summary)).toBe('≈$17.74 · 4.4M · session $17.07 · main ctx 22%')
+    const hot = stripLayout(312, '⊞ Expand', 12, totals, 17.07, 86)
+    expect(hot.summary.some(part => part.isHot && part.text === 'main ctx 86%')).toBe(true)
+  })
+
+  test('strip crabs keep their drawing across redraws and mark every state outside the costume', () => {
+    const list = [
+      run({ id: 'sa', agentId: 'sa' }),
+      run({ id: 'sb', agentId: 'sb', status: 'done', endedAt: 5_000 }),
+      run({ id: 'sc', agentId: 'sc', status: 'failed', endedAt: 5_000 }),
+    ]
+    const icons = stripIconsOf(list, [{ n: 1, title: 'Later', tier: 'light', after: [] }])
+    expect(icons.map(ic => ic.state)).toEqual(['running', 'failed', 'done', 'planned'])
+    for (const ic of icons) expect(stripCrabSvg(ic, 'claude', 1_000)).toBe(stripCrabSvg({ ...ic }, 'claude', 7_777))
+    const [running, failed, done, planned] = icons.map(ic => stripCrabSvg(ic, 'claude', 1_000))
+    expect(running).toContain('class="live')
+    expect(running).toContain(' run"')
+    expect(failed).toContain('class="er"')
+    expect(done).toContain('class="go"')
+    expect(planned).toContain('feColorMatrix')
+    expect(planned).not.toContain(' run"')
   })
 
   test('a bar shows real progress only', () => {
-    const stepped = rowDetailsSvg(558, run({ stepDone: 2, stepTotal: 5 }), 9_000, 'claude')
-    expect(stepped).toContain('class="tc" x="0" y="33" width="')
+    const stepped = rowDetailsSvg(558, run({ stepDone: 2, stepTotal: 5 }), 'claude')
+    expect(stepped).toMatch(/<rect class="tc" x="[\d.]+" y="21" width="/)
     expect(rowHeightOf(run({ stepDone: 2, stepTotal: 5 }))).toBe(ROW_H)
-    const working = rowDetailsSvg(558, run({ type: 'general-purpose' }), 9_000, 'claude')
+    const working = rowDetailsSvg(558, run({ type: 'general-purpose' }), 'claude')
     expect(working).not.toContain('class="k"')
     expect(working).not.toContain('@keyframes sl')
     expect(working).toContain(`height="${bodyHeightOf(run({ type: 'general-purpose' }))}"`)
     for (const status of ['done', 'failed'] as const) {
-      const over = rowDetailsSvg(558, run({ status, endedAt: 5_000, stepDone: 4, stepTotal: 6 }), 9_000, 'claude')
+      const ended = run({ status, endedAt: 5_000, stepDone: 4, stepTotal: 6 })
+      const over = rowDetailsSvg(558, ended, 'claude')
       expect(over).not.toContain('class="k"')
-      expect(over).toContain(`height="${bodyHeightOf(run({ status }))}"`)
+      expect(over).toContain(`height="${bodyHeightOf(ended)}"`)
       expect(rowHeightOf(run({ status }))).toBe(DONE_H)
     }
     expect(rowHeightOf(run({}))).toBe(DONE_H)
   })
 
-  test('a redraw with the same numbers keeps the drawing, and a new one picks up the pulse where the clock is', () => {
+  test('a redraw with the same numbers keeps the drawing, and a new one picks up the motion where the clock is', () => {
     const working = run({ id: 'pulse', agentId: 'pulse', type: 'general-purpose' })
-    const first = rowDetailsSvg(500, working, 10_000, 'claude')
-    expect(first).toContain('animation-delay:-0.400s')
-    expect(rowDetailsSvg(500, working, 11_000, 'claude')).toBe(first)
-    expect(rowDetailsSvg(500, { ...working, costUsd: 5 }, 11_000, 'claude')).toContain('animation-delay:-1.400s')
-    expect(rowCrabSvg(working, 'claude')).toBe(rowCrabSvg({ ...working, costUsd: 9, steps: 99 }, 'claude'))
-    expect(rowCrabSvg(working, 'claude')).toContain('.run .la{animation')
+    const first = rowCrabSvg(working, 'claude', 10_000)
+    expect(first).toContain('.live{animation:p 1.6s ease-in-out infinite;animation-delay:-0.400s}')
+    expect(first).toContain(`.run,.run *{animation-delay:-${(crabPhase('pulse', 10_000) / 1000).toFixed(3)}s!important}`)
+    expect(rowCrabSvg({ ...working, costUsd: 9, steps: 99 }, 'claude', 11_000)).toBe(first)
+    expect(rowCrabSvg(working, 'claude', 11_000)).toContain('.run .la{animation')
+    const stepped = rowCrabSvg({ ...working, stepDone: 1, stepTotal: 4 }, 'claude', 11_000)
+    expect(stepped).not.toBe(first)
+    expect(stepped).toContain('animation-delay:-1.400s}')
+    expect(stepped).toContain(`.run,.run *{animation-delay:-${(crabPhase('pulse', 11_000) / 1000).toFixed(3)}s!important}`)
+    const details = rowDetailsSvg(500, working, 'claude')
+    expect(rowDetailsSvg(500, working, 'claude')).toBe(details)
+    expect(details).not.toContain('animation')
+  })
+
+  test('a running crab drawn again after a frame without it starts from where the clock is', () => {
+    const working = run({ id: 'remount', agentId: 'remount', type: 'general-purpose' })
+    const ended = run({ id: 'rested', agentId: 'rested', status: 'done', endedAt: 5_000 })
+    const phaseOf = (at: number) => `.run,.run *{animation-delay:-${(crabPhase('remount', at) / 1000).toFixed(3)}s!important}`
+    nextPaint('desktop')
+    const first = rowCrabSvg(working, 'claude', 10_000)
+    const rest = rowCrabSvg(ended, 'claude', 10_000)
+    nextPaint('desktop')
+    expect(rowCrabSvg(working, 'claude', 10_700)).toBe(first)
+    nextPaint('mobile')
+    const elsewhere = rowCrabSvg(working, 'claude', 10_900)
+    expect(elsewhere).toContain(phaseOf(10_900))
+    nextPaint('desktop')
+    nextPaint('desktop')
+    const back = rowCrabSvg(working, 'claude', 12_300)
+    expect(back).not.toBe(first)
+    expect(back).toContain(phaseOf(12_300))
+    expect(rowCrabSvg(ended, 'claude', 12_300)).toBe(rest)
+    nextPaint('mobile')
+    expect(rowCrabSvg(working, 'claude', 12_400)).toBe(elsewhere)
+    nextPaint('')
+  })
+
+  test('a crab on screen keeps its drawing when the other drawings overflow their cache', () => {
+    const working = run({ id: 'steady', agentId: 'steady', type: 'general-purpose' })
+    nextPaint('overflow')
+    const first = rowCrabSvg(working, 'claude', 5_000)
+    for (let n = 0; n < 450; n++) rowDetailsSvg(300 + n, working, 'claude')
+    nextPaint('overflow')
+    expect(rowCrabSvg(working, 'claude', 6_000)).toBe(first)
+  })
+
+  test('a crab hidden while many others were drawn comes back on the clock', () => {
+    const phaseOf = (at: number) => `.run,.run *{animation-delay:-${(crabPhase('hidden', at) / 1000).toFixed(3)}s!important}`
+    const hidden = run({ id: 'hidden', agentId: 'hidden', type: 'general-purpose' })
+    nextPaint('crowd')
+    rowCrabSvg(hidden, 'claude', 1_000)
+    nextPaint('crowd')
+    for (let n = 0; n < 420; n++) rowCrabSvg(run({ id: `c${n}`, agentId: `c${n}`, type: 'general-purpose' }), 'claude', 1_000)
+    nextPaint('crowd')
+    expect(rowCrabSvg(hidden, 'claude', 60_000)).toContain(phaseOf(60_000))
+  })
+
+  test('costs keep two decimals below $100 and whole dollars from there', () => {
+    expect(fmtCost(0)).toBe('$0.00')
+    expect(fmtCost(12.5)).toBe('$12.50')
+    expect(fmtCost(99.99)).toBe('$99.99')
+    expect(fmtCost(99.999)).toBe('$100')
+    expect(fmtCost(251.1)).toBe('$251')
+  })
+
+  test('on a narrow row the kind and model give way so nothing runs into the stats', () => {
+    const plain = (svgText: string) => svgText.replace(/<[^>]+>/g, '').replaceAll('&amp;', '&')
+    for (const W of [200, 240, 280, 320]) {
+      for (const a of [
+        run({ type: 'feature-dev:code-architect', status: 'failed', endedAt: 5_000, costUsd: 12.34 }),
+        run({ type: 'general-purpose', status: 'failed', endedAt: 5_000, costUsd: 12.34 }),
+        run({ type: 'Explore', costUsd: 2.5 }),
+        run({ type: 'исследование-рынка', status: 'failed', endedAt: 5_000, costUsd: 3.5 }),
+      ]) {
+        const out = rowDetailsSvg(W - CRAB_W, a, 'claude')
+        const texts = [...out.matchAll(/<text[^>]*y="12"[^>]*>(.*?)<\/text>/g)].map(m => plain(m[1] ?? ''))
+        const left = texts[0] ?? ''
+        const right = texts[1] ?? ''
+        if (a.status === 'failed') expect(left).toContain('failed')
+        expect(textWidth(left, 11) + (right ? textWidth(right, 11) + 8 : 0)).toBeLessThanOrEqual(W - CRAB_W - 4)
+      }
+    }
+    expect(rowDetailsSvg(558, run({ type: 'Explore', costUsd: 2.5 }), 'claude')).toContain('ctx ')
+  })
+
+  test('each crab keeps to the clock on its own beat', () => {
+    expect(crabPhase('a', 1_000)).not.toBe(crabPhase('b', 1_000))
+    expect((crabPhase('a', 2_234) - crabPhase('a', 1_000) + LOOP_MS) % LOOP_MS).toBe(1_234)
+    expect(crabPhase('a', LOOP_MS * 3 + 5)).toBe(crabPhase('a', 5))
   })
 
   test('a working agent hops, a finished one stands still', () => {
-    const working = rowCrabSvg(run({ type: 'general-purpose', model: 'claude-sonnet-5-5', costume: 'sonnet-poet' }), 'claude')
-    expect(working).toContain('.run{animation:hop 1s')
+    const working = rowCrabSvg(run({ id: 'hop', type: 'general-purpose', model: 'claude-sonnet-5-5', costume: 'sonnet-poet' }), 'claude', 0)
+    expect(working).toContain('.run{animation:hop 4.8s steps(1) infinite}')
     expect(working).toContain('@keyframes hop')
     expect(working).toContain('prefers-reduced-motion')
     expect(working).toContain('class="c-sonnet-poet run"')
-    const resting = rowCrabSvg(run({ status: 'done', endedAt: 5_000, model: 'claude-sonnet-5-5', costume: 'sonnet-poet' }), 'claude')
+    const resting = rowCrabSvg(run({ id: 'rest', status: 'done', endedAt: 5_000, model: 'claude-sonnet-5-5', costume: 'sonnet-poet' }), 'claude', 0)
     expect(resting).not.toContain('@keyframes hop')
     expect(resting).not.toContain(' run"')
   })
 
   test('a running agent of any type shows a live dot, a failed one says so in red', () => {
-    expect(rowDetailsSvg(558, run({ type: 'general-purpose' }), 9_000, 'claude')).toContain('class="live s"')
-    expect(rowDetailsSvg(558, run({ status: 'failed', endedAt: 5_000 }), 9_000, 'claude')).toContain('<tspan class="er"> · failed</tspan>')
+    expect(rowCrabSvg(run({ id: 'dot', type: 'general-purpose' }), 'claude', 0)).toContain('<circle class="live ')
+    expect(rowDetailsSvg(558, run({ status: 'failed', endedAt: 5_000 }), 'claude')).toContain('<tspan class="er"> · failed</tspan>')
   })
 
   test('row text uses one separator and no duplicate context figure', () => {
-    const row = rowDetailsSvg(558, run({ effort: 'high', contextTokens: 120_000 }), 9_000, 'claude')
+    const row = rowDetailsSvg(558, run({ effort: 'high', contextTokens: 120_000 }), 'claude')
     expect(row).toContain('<tspan class="s"> · Opus 5.5 · high</tspan>')
     expect(row).toContain('ctx 12% · ≈$0.42<')
     expect(row).not.toContain('120k')
@@ -332,6 +443,12 @@ describe('drawing', () => {
 
   test('fitText cuts to the width with an ellipsis', () => {
     expect(fitText('short', 13, 400)).toBe('short')
+    expect(fitText('Sonnet 5.5 · high', 11, 52)).toBe('Sonnet…')
+    expect(textWidth('🚀', 11)).toBeGreaterThan(textWidth('a', 11) * 1.8)
+    expect(textWidth(' · ', 11)).toBeLessThan(textWidth('a', 11) * 1.8)
+    const bold = fitBold('1. Сформировать отчёт по метрикам и обновить документацию', 13, 300)
+    expect(bold.endsWith('…')).toBe(true)
+    expect(textWidth(bold, 13) * 1.08).toBeLessThanOrEqual(300)
     const cut = fitText('a'.repeat(200), 13, 120)
     expect(cut.endsWith('…')).toBe(true)
     expect(textWidth(cut, 13)).toBeLessThanOrEqual(120)
@@ -578,15 +695,21 @@ describe('workflows', () => {
   })
 
   test('a workflow agent drops the generic type, and the header draws one segment per agent', () => {
-    expect(rowDetailsSvg(400, run({ type: 'workflow-subagent', workflow: 'w1' }), 0, 'claude')).not.toContain('workflow-subagent')
-    expect(rowDetailsSvg(400, run({ type: 'workflow-subagent' }), 0, 'claude')).toContain('workflow-subagent')
-    const three = [run({ workflow: 'w1', status: 'done' }), run({ id: 'b', agentId: 'b', workflow: 'w1', status: 'failed' }), run({ id: 'c', agentId: 'c', workflow: 'w1' })]
-    const head = groupBodySvg(340, only(groupsOf(three, []).get('w1')), 0, 'claude')
-    expect(head).toContain('3 agents · 1 running')
-    expect(head).toContain('1 failed')
-    expect(head.match(/<rect class="(go|er|live [a-z]+)"/g)).toHaveLength(3)
+    expect(rowDetailsSvg(400, run({ type: 'workflow-subagent', workflow: 'w1' }), 'claude')).not.toContain('workflow-subagent')
+    expect(rowDetailsSvg(400, run({ type: 'workflow-subagent' }), 'claude')).toContain('workflow-subagent')
+    const three = [run({ id: 'c', agentId: 'c', workflow: 'w1' }), run({ id: 'b', agentId: 'b', workflow: 'w1', status: 'failed' }), run({ workflow: 'w1', status: 'done' })]
+    const head = groupBodySvg(340, only(groupsOf(three, []).get('w1')), 'claude')
+    expect(head).toContain('1 finished</tspan>')
+    expect(head).toContain('<tspan class="er"> · 1 failed</tspan>')
+    expect(head).toContain(' · 1 running</tspan>')
+    const segments = [...head.matchAll(/<rect class="([a-z]+)"( fill-opacity="[.\d]+")?/g)].map(m => `${m[1]}${m[2] ? '~' : ''}`)
+    expect(segments).toHaveLength(3)
+    expect(segments[0]).not.toContain('~')
+    expect(segments[0]).not.toBe('er')
+    expect(segments[1]).toBe('er')
+    expect(segments[2]).toBe(`${segments[0]}~`)
     const crowd = Array.from({ length: 80 }, (_, n) => run({ id: `r${n}`, agentId: `r${n}`, workflow: 'w2', status: n < 60 ? 'done' : 'running' }))
-    expect(groupBodySvg(200, only(groupsOf(crowd, []).get('w2')), 0, 'claude')).toContain('clip-path')
+    expect(groupBodySvg(200, only(groupsOf(crowd, []).get('w2')), 'claude')).toContain('clip-path')
   })
 
   test('the rail runs down to the middle of the last agent', () => {

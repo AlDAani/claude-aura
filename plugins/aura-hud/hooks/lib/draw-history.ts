@@ -1,7 +1,7 @@
 import type { Look, Tier } from '../../types'
 
 import { LIVE, svg } from './draw-pane'
-import { capText, fitMono, fitText, textWidth, xml } from './format'
+import { capText, fitBold, fitMono, fitText, textWidth, xml } from './format'
 import type { ToolItem } from './history'
 import { inkCss, paletteOf, tierClass } from './palette'
 import type { InkClass } from './palette'
@@ -114,7 +114,7 @@ export const toolsSvg = (W: number, items: readonly ToolItem[], tier: Tier, look
     const titleSize = it.isCode ? CODE_SIZE : TEXT_SIZE
     const row =
       dotOf(it, mid, tier) +
-      `<text class="${it.state === 'error' ? 'er' : 't'}" x="${NAME_X}" y="${mid + 4.5}" font-size="${NAME_SIZE}" font-weight="600">${xml(fitText(it.tool, NAME_SIZE, ownNameW))}</text>` +
+      `<text class="${it.state === 'error' ? 'er' : 't'}" x="${NAME_X}" y="${mid + 4.5}" font-size="${NAME_SIZE}" font-weight="600">${xml(fitBold(it.tool, NAME_SIZE, ownNameW))}</text>` +
       (it.title
         ? `<text class="${titleClass}" x="${x}" y="${mid + 4}" font-size="${titleSize}">${xml(fitLine(it.title, it.isCode, titleSize, titleW))}</text>`
         : '') +

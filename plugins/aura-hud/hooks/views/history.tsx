@@ -3,7 +3,7 @@ import type { Elements, RenderSurface } from 'claude-code'
 import type { AgentRun, Look } from '../../types'
 
 import { toolsAlt, toolsHeight, toolsSvg } from '../lib/draw-history'
-import { bodyHeightOf, CRAB_W, paneWidth, rowCrabSvg, rowDetailsSvg, rowHeightOf } from '../lib/draw-pane'
+import { bodyHeightOf, CRAB_W, nextPaint, paneWidth, rowCrabSvg, rowDetailsSvg, rowHeightOf } from '../lib/draw-pane'
 import { fitText } from '../lib/format'
 import { firstLine } from '../lib/history'
 import type { Block, History, ToolItem, ToolState } from '../lib/history'
@@ -33,6 +33,7 @@ const rowsOf = (blocks: readonly Block[]): number => blocks.reduce((n, b) => n +
 const lastSayOf = (blocks: readonly Block[]): number => blocks.map(b => b.kind).lastIndexOf('say')
 
 export const historyTree = (ui: Elements[RenderSurface], v: HistoryView, act: HistoryActions) => {
+  nextPaint(v.surface)
   const { Box, Text, Button, Markdown } = ui
   const a = v.run
   const story = v.history
@@ -97,10 +98,10 @@ export const historyTree = (ui: Elements[RenderSurface], v: HistoryView, act: Hi
 
   const header = svgUi ? (
     <Box flexDirection="row">
-      <svgUi.Svg source={rowCrabSvg(a, v.look)} alt={`${tier} crab`} width={CRAB_W} height={rowHeightOf(a)} />
+      <svgUi.Svg source={rowCrabSvg(a, v.look, v.at, 'history')} alt={`${tier} crab`} width={CRAB_W} height={rowHeightOf(a)} />
       <Box flexDirection="column" flexGrow={1}>
         <Text bold>{fitText(a.description || a.type, TITLE_SIZE, W - CRAB_W - 8)}</Text>
-        <svgUi.Svg source={rowDetailsSvg(W - CRAB_W, a, v.at, v.look)} alt={rowAlt(a)} width={W - CRAB_W} height={bodyHeightOf(a)} />
+        <svgUi.Svg source={rowDetailsSvg(W - CRAB_W, a, v.look)} alt={rowAlt(a)} width={W - CRAB_W} height={bodyHeightOf(a)} />
       </Box>
     </Box>
   ) : (
