@@ -47,6 +47,16 @@ const costumes = [
   'haiku-sprinter',
   'haiku-surfer',
   'haiku-pilot',
+  'fable-mushroom',
+  'fable-unicorn',
+  'opus-lightbulb',
+  'opus-nightcap',
+  'opus-propeller',
+  'sonnet-cat',
+  'haiku-sprout',
+  'haiku-chick',
+  'haiku-bunny',
+  'haiku-winged',
 ]
 
 const readPng = data => {
@@ -117,7 +127,8 @@ const quantizedHex = (r, g, b) => hex(bucket(r), bucket(g), bucket(b))
 const isMagenta = (r, g, b, a) =>
   a < 128 ||
   (r > 215 && g < 100 && b > 170) ||
-  (r > 80 && b > 80 && g < Math.min(r, b) * 0.4 && Math.abs(r - b) <= Math.max(r, b) * 0.22)
+  (r > 80 && b > 80 && g < Math.min(r, b) * 0.4 && Math.abs(r - b) <= Math.max(r, b) * 0.22) ||
+  (r > 180 && b > 120 && r >= b && g < Math.min(r, b) * 0.8)
 const isCyan = (r, g, b) => r <= 100 && g >= 150 && b >= 150 && g + b - r >= 360
 
 const sampleCell = (png, cellX, cellY) => {
@@ -228,25 +239,26 @@ const normalizeAccents = (cells, name) => {
     candidates = [[first, '#00ffff'], [second, '#00ffff']]
     promoted = true
   }
-  const center = candidates.reduce(
-    (total, [key]) => {
-      const [x, y] = key.split(',').map(Number)
-      return [total[0] + x / candidates.length, total[1] + y / candidates.length]
-    },
-    [0, 0],
-  )
-  const retained = new Set(
-    candidates
-      .sort(([a], [b]) => {
-        const [ax, ay] = a.split(',').map(Number)
-        const [bx, by] = b.split(',').map(Number)
-        return (ax - center[0]) ** 2 + (ay - center[1]) ** 2 - ((bx - center[0]) ** 2 + (by - center[1]) ** 2)
-      })
-      .slice(0, 12)
-      .map(([key]) => key),
-  )
-  for (const [key, color] of cells) if (color === '#00ffff' && !retained.has(key)) cells.set(key, '#2f7de1')
-  return { cells: retained.size, promoted }
+  if (candidates.length > 8) console.warn(`${name}: ${candidates.length} accent pixels, the brief asks for 4–8`)
+  return { cells: candidates.length, promoted }
+}
+
+const luminance = color => {
+  const [r, g, b] = rgb(color).map(v => v / 255).map(v => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+
+const liftDarkColours = cells => {
+  const lifted = new Map()
+  for (const [key, color] of cells) {
+    if (color === '#00ffff') continue
+    if (!lifted.has(color)) {
+      let [r, g, b] = rgb(color)
+      while ((luminance(hex(r, g, b)) + 0.05) / (luminance('#1f1e1d') + 0.05) < 1.8) [r, g, b] = [r, g, b].map(v => Math.min(255, v + 8))
+      lifted.set(color, hex(r, g, b))
+    }
+    cells.set(key, lifted.get(color))
+  }
 }
 
 const removeBackgroundFlecks = cells => {
@@ -302,14 +314,18 @@ const importCostume = async name => {
   const png = readPng(bytes)
   const sourceCells = new Map()
   const expectedSide = propSides[name]
+  let skinAboveBody = 0
   for (let y = 0; y < 32; y += 1) {
     for (let x = 0; x < 32; x += 1) {
       const color = sampleCell(png, x, y)
-      const isDriftedBase = Boolean(color) && y >= 16 && canonicalDistance(color) < 2_200
+      const isSkinAboveBody = Boolean(color) && y >= 14 && y < 16 && canonicalDistance(color) < 400
+      if (isSkinAboveBody) skinAboveBody += 1
+      const isDriftedBase = isSkinAboveBody || (Boolean(color) && y >= 16 && canonicalDistance(color) < 2_200)
       const isPotentialProp = Boolean(expectedSide) && (isWideLeftProp(x, y) || isWideRightProp(x, y))
       if (color && !isDriftedBase && (inSafeZone(x, y) || isPotentialProp)) sourceCells.set(`${x},${y}`, color)
     }
   }
+  if (skinAboveBody) console.warn(`${name}: dropped ${skinAboveBody} body-coloured pixel(s) on rows 14–15, where the brief wants the headwear's own colour`)
   const sourceSide = propSourceOverrides[name] ?? expectedSide
   const propEntries = expectedSide
     ? [...sourceCells].filter(([key]) => {
@@ -324,13 +340,23 @@ const importCostume = async name => {
     }
   }
   const cells = new Map()
+  const headwearRows = [...sourceCells.keys()].map(key => key.split(',').map(Number)).filter(([x, y]) => isHeadwear(x, y) && y < 16).map(([, y]) => y)
+  const headwearTop = Math.min(16, ...headwearRows)
+  if (headwearTop < 6) console.warn(`${name}: headwear starts at row ${headwearTop}, squashed into rows 6–15`)
+  let outside = 0
   for (const [key, color] of sourceCells) {
     let [x, y] = key.split(',').map(Number)
-    const runtimeY = isHeadwear(x, y) ? Math.min(9, Math.floor((y * 10) / 16)) : y - 6
+    const fitted = headwearTop < 6 ? Math.floor(((y - headwearTop) * 10) / (16 - headwearTop)) : y - 6
+    const runtimeY = isHeadwear(x, y) ? (y < 16 ? Math.min(9, fitted) : 9) : y - 6
+    if (x < 1 || x > 31 || runtimeY < 0 || runtimeY > 21) {
+      outside += 1
+      continue
+    }
     const destination = `${x - 1},${runtimeY}`
     const previous = cells.get(destination)
     if (!previous || artScore(color) >= artScore(previous)) cells.set(destination, color)
   }
+  if (outside) console.warn(`${name}: dropped ${outside} pixel(s) outside the runtime grid`)
   if (propEntries.length && expectedSide) {
     const points = propEntries.map(([key, color]) => [...key.split(',').map(Number), color])
     const xs = points.map(([x]) => x)
@@ -343,7 +369,8 @@ const importCostume = async name => {
     const height = Math.max(1, maxY - minY + 1)
     const scale = Math.min(1, 4 / width, 12 / height)
     const targetX = expectedSide === 'left' ? 0 : 27
-    const centerY = Math.min(16, Math.max(7, Math.round((minY + maxY) / 2) - 6))
+    const half = Math.floor(((maxY - minY) * scale) / 2)
+    const centerY = Math.min(17 + half, Math.max(14 - half, Math.round((minY + maxY) / 2) - 6))
     for (const [x, y, color] of points) {
       const mappedX = targetX + Math.min(3, Math.max(0, Math.round((x - minX) * scale)))
       const mappedY = Math.min(21, Math.max(4, Math.round(centerY + (y - (minY + maxY) / 2) * scale)))
@@ -355,6 +382,7 @@ const importCostume = async name => {
   removeBackgroundFlecks(cells)
   const accents = normalizeAccents(cells, name)
   simplifyPalette(cells)
+  liftDarkColours(cells)
   const palette = new Set(cells.values())
   if (palette.size > 10) throw new Error(`${name}: palette reduction failed (${palette.size} colours)`)
   return {
@@ -468,6 +496,27 @@ const sheetOf = imported => {
   )
 }
 
+const earlierProvenance = async () => JSON.parse(await readFile(provenance, 'utf8').catch(() => '{}'))
+
+const keptPostPass = (record, keptNames) => {
+  const costumes = (record.postPass?.costumes ?? []).filter(name => keptNames.includes(name))
+  return costumes.length ? { postPass: { ...record.postPass, costumes } } : {}
+}
+
+const keptCostumes = async freshNames => {
+  const source = await readFile(output, 'utf8').catch(() => '')
+  const earlier = (await earlierProvenance()).costumes ?? []
+  const kept = []
+  for (const line of source.split('\n')) {
+    const match = line.match(/^  ("[^"]+"): (\[.*\]),$/)
+    if (!match) continue
+    const name = JSON.parse(match[1])
+    if (freshNames.includes(name)) continue
+    kept.push({ name, art: JSON.parse(match[2]), provenance: earlier.find(entry => entry.name === name) })
+  }
+  return kept
+}
+
 const main = async () => {
   const missing = []
   for (const name of costumes) {
@@ -479,11 +528,14 @@ const main = async () => {
   }
   if (missing.length && !partial) throw new Error(`missing ${missing.length} costume source file(s) in ${input}: ${missing.join(', ')}`)
   if (partial && missing.length) console.warn(`Partial import: waiting for ${missing.length} source file(s): ${missing.join(', ')}`)
-  const imported = []
-  for (const name of costumes) if (!missing.includes(`${name}.png`)) imported.push(await importCostume(name))
-  await rm(normalized, { recursive: true, force: true })
+  const fresh = []
+  for (const name of costumes) if (!missing.includes(`${name}.png`)) fresh.push(await importCostume(name))
+  const kept = partial ? await keptCostumes(fresh.map(item => item.name)) : []
+  const imported = [...kept, ...fresh]
+  const postPass = keptPostPass(partial ? await earlierProvenance() : {}, kept.map(item => item.name))
+  if (!partial) await rm(normalized, { recursive: true, force: true })
   await mkdir(normalized, { recursive: true })
-  for (const item of imported) await writeFile(join(normalized, `${item.name}.png`), pngOf(pixelsOf(item), 32, 32))
+  for (const item of fresh) await writeFile(join(normalized, `${item.name}.png`), pngOf(pixelsOf(item), 32, 32))
   await mkdir(reference, { recursive: true })
   for (const file of ['BRIEF.md', 'examples.png', 'template.png', 'zones.png', 'zones.svg', 'prompt-set.json']) {
     const from = join(input, '..', file)
@@ -508,14 +560,15 @@ const main = async () => {
         sourceDirectory: 'aura-icons/in',
         grid: '32×32',
         templateToRuntimeOffset: { x: -1, y: -6 },
-        safeZones: 'headwear x=3..28,y=0..17 fitted above the live body; left prop x=0..3,y=9..27; right prop x=28..31,y=0..27',
-        costumes: imported.map(({ name, source, imported: result }) => ({ name, source, imported: result })),
+        safeZones: 'headwear x=3..28,y=6..15 kept 1:1 above the live body (squashed with a warning when it starts higher); left prop x=0..3,y=9..27; right prop x=28..31,y=0..27',
+        ...postPass,
+        costumes: imported.map(({ name, source, imported: result, provenance: earlier }) => earlier ?? { name, source, imported: result }),
       },
       null,
       2,
     ) + '\n',
   )
-  console.log(`Imported ${imported.length} costumes from ${input}`)
+  console.log(`Imported ${fresh.length} costumes from ${input}${kept.length ? `, kept ${kept.length} from the previous import` : ''}`)
 }
 
 main().catch(error => {
