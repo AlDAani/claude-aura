@@ -7,6 +7,39 @@
     "y": -6
   },
   "safeZones": "headwear x=3..28,y=0..17 fitted above the live body; left prop x=0..3,y=9..27; right prop x=28..31,y=0..27",
+  "postPass": {
+    "date": "2026-12-11",
+    "what": "post-pass on the imported runs: magenta fringe removed, #2f7de1 merged into the #00ffff accent, colours darker than a 1.8 contrast against #1f1e1d lifted, skin-coloured leaks above the body removed or hats lowered onto it, props moved next to the arms",
+    "normalizedAndContactSheetRebuiltFrom": "plugins/aura-hud/hooks/lib/generated-costumes.ts",
+    "costumes": [
+      "fable-wizard",
+      "fable-knight",
+      "fable-royal",
+      "fable-oracle",
+      "fable-dragon",
+      "fable-alchemist",
+      "fable-stargazer",
+      "opus-professor",
+      "opus-surgeon",
+      "opus-judge",
+      "opus-captain",
+      "opus-scientist",
+      "opus-conductor",
+      "sonnet-painter",
+      "sonnet-poet",
+      "sonnet-musician",
+      "sonnet-barista",
+      "sonnet-gardener",
+      "sonnet-photographer",
+      "sonnet-dj",
+      "haiku-skater",
+      "haiku-ninja",
+      "haiku-courier",
+      "haiku-sprinter",
+      "haiku-surfer",
+      "haiku-pilot"
+    ]
+  },
   "costumes": [
     {
       "name": "fable-wizard",

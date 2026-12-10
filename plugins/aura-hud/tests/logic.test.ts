@@ -175,18 +175,21 @@ describe('drawing', () => {
     expect(Object.keys(importedCostumes)).toHaveLength(26)
     for (const art of Object.values(importedCostumes)) {
       let accents = 0
+      let cells = 0
       for (const [color, runs] of art) {
+        expect(color).not.toBe('#2f7de1')
         for (const run of runs.split(' ')) {
           const [x = 0, y = 0, width = 0] = run.split(',').map(Number)
           expect(x).toBeGreaterThanOrEqual(0)
           expect(x + width).toBeLessThanOrEqual(31)
           expect(y).toBeGreaterThanOrEqual(0)
           expect(y).toBeLessThanOrEqual(21)
+          cells += width
           if (color === '#00ffff') accents += width
         }
       }
       expect(accents).toBeGreaterThanOrEqual(2)
-      expect(accents).toBeLessThanOrEqual(12)
+      expect(accents * 3).toBeLessThanOrEqual(cells * 2)
     }
     const icon = rowCrabSvg(run({ type: 'general-purpose', model: 'claude-fable-5-1', costume: 'fable-wizard' }), 'claude')
     expect(icon).toContain('M7 10h16v12h-16z')
