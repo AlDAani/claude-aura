@@ -3,13 +3,15 @@ export type Usage = {
   output_tokens?: number
   cache_read_input_tokens?: number
   cache_creation_input_tokens?: number
+  ephemeral_5m_input_tokens?: number
+  ephemeral_1h_input_tokens?: number
 }
 
 type Rates = readonly [input: number, output: number, cacheRead: number, cacheWrite: number]
 
 type Version = { family: string; major: number; minor: number }
 
-const VERSION = /(fable|mythos|opus|sonnet|haiku)-(\d+)(?:-(\d{1,2})(?!\d))?/i
+const VERSION = /(fable|mythos|opus|sonnet|haiku)-(\d{1,2})(?!\d)(?:-(\d{1,2})(?!\d))?/i
 
 const versionOf = (model: string): Version | null => {
   const m = VERSION.exec(model)
@@ -28,10 +30,13 @@ export const ratesOf = (model: string, promptTokens = 0): Rates => {
   switch (v.family) {
     case 'fable':
     case 'mythos':
+      if (atLeast(v, 5, 2)) return [8, 40, 0.2, 10]
       return atLeast(v, 5, 1) ? [10, 50, 0.25, 12.5] : [10, 50, 1, 12.5]
     case 'opus':
-      return atLeast(v, 5, 5) ? [4, 20, 0.2, 5] : [5, 25, 0.5, 6.25]
+      if (atLeast(v, 5, 5)) return [4, 20, 0.2, 5]
+      return atLeast(v, 4, 5) ? [5, 25, 0.5, 6.25] : [15, 75, 1.5, 18.75]
     case 'sonnet':
+      if (atLeast(v, 5, 5)) return [2, 10, 0.1, 2.5]
       return atLeast(v, 5) ? [2, 10, 0.2, 2.5] : [3, 15, 0.3, 3.75]
     case 'haiku':
       if (!atLeast(v, 5, 5)) return [1, 5, 0.1, 1.25]
@@ -46,13 +51,18 @@ const promptOf = (u: Usage): number =>
 
 export const sumUsage = (u: Usage): number => promptOf(u) + (u.output_tokens || 0)
 
-export const costOf = (model: string, u: Usage): number => {
-  const [input, output, cacheRead, cacheWrite] = ratesOf(model, promptOf(u))
+const HOUR_WRITE = 2
+
+export const costOf = (model: string, u: Usage, isSummed = false): number => {
+  const [input, output, cacheRead, cacheWrite] = ratesOf(model, isSummed ? 0 : promptOf(u))
+  const written = u.cache_creation_input_tokens || 0
+  const hour = Math.min(written, u.ephemeral_1h_input_tokens || 0)
   return (
     ((u.input_tokens || 0) * input +
       (u.output_tokens || 0) * output +
       (u.cache_read_input_tokens || 0) * cacheRead +
-      (u.cache_creation_input_tokens || 0) * cacheWrite) /
+      (written - hour) * cacheWrite +
+      hour * input * HOUR_WRITE) /
     1e6
   )
 }

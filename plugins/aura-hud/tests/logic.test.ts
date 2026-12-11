@@ -31,9 +31,9 @@ import { fitBold, fitText, fmtCost, textWidth } from '../hooks/lib/format'
 import { toolsHeight, toolsSvg } from '../hooks/lib/draw-history'
 import { historyOf, toolName } from '../hooks/lib/history'
 import type { ToolItem } from '../hooks/lib/history'
-import { contextPercentOf, ratesOf, windowOf } from '../hooks/lib/model'
+import { contextPercentOf, costOf, ratesOf, windowOf } from '../hooks/lib/model'
 import { lookOfTheme, paletteCss, paletteOf } from '../hooks/lib/palette'
-import { addRun, costumeOf, crewOf, newCostumeOf, tierOf } from '../hooks/lib/runs'
+import { addRun, costumeOf, crewOf, finishRun, newCostumeOf, tierOf } from '../hooks/lib/runs'
 import { plural } from '../hooks/lib/strings'
 import { groupsOf, isGroupOpen, noteWorkflow, readWorkflowCall, readWorkflowResult, sectionsOf, withOpen, workflowIdOf } from '../hooks/lib/workflows'
 import type { Item } from '../hooks/lib/workflows'
@@ -55,13 +55,35 @@ const run = (over: Partial<AgentRun>): AgentRun => ({
   ...over,
 })
 
+const cents = (usd: number): number => Math.round(usd * 1e7)
+
 describe('prices and context windows', () => {
   test('current models carry the current rates', () => {
     expect(ratesOf('claude-opus-5-5')).toEqual([4, 20, 0.2, 5])
     expect(ratesOf('claude-fable-5-1')).toEqual([10, 50, 0.25, 12.5])
-    expect(ratesOf('claude-sonnet-5-5')).toEqual([2, 10, 0.2, 2.5])
+    expect(ratesOf('claude-fable-5-2')).toEqual([8, 40, 0.2, 10])
+    expect(ratesOf('claude-mythos-5-2')).toEqual([8, 40, 0.2, 10])
+    expect(ratesOf('global.anthropic.claude-fable-5-2')).toEqual([8, 40, 0.2, 10])
+    expect(ratesOf('claude-fable-5')).toEqual([10, 50, 1, 12.5])
+    expect(ratesOf('claude-sonnet-5-5')).toEqual([2, 10, 0.1, 2.5])
+    expect(ratesOf('claude-sonnet-5')).toEqual([2, 10, 0.2, 2.5])
     expect(ratesOf('claude-sonnet-4-6')).toEqual([3, 15, 0.3, 3.75])
+    expect(ratesOf('claude-opus-4-5-20251101')).toEqual([5, 25, 0.5, 6.25])
+    expect(ratesOf('claude-opus-4-1-20250805')).toEqual([15, 75, 1.5, 18.75])
     expect(ratesOf('claude-haiku-4-5-20251001')).toEqual([1, 5, 0.1, 1.25])
+    expect(ratesOf('claude-3-5-haiku-20241022')).not.toEqual(ratesOf('claude-haiku-5-5'))
+  })
+
+  test('cost prices each token kind once, and an hour-long cache write at twice the input rate', () => {
+    const M = 1_000_000
+    expect(cents(costOf('claude-opus-5-5', { input_tokens: M, output_tokens: M, cache_read_input_tokens: M, cache_creation_input_tokens: M }))).toBe(cents(29.2))
+    expect(cents(costOf('claude-opus-5-5', { cache_creation_input_tokens: M, ephemeral_5m_input_tokens: 0, ephemeral_1h_input_tokens: M }))).toBe(cents(8))
+    expect(cents(costOf('claude-opus-5-5', { cache_creation_input_tokens: M, ephemeral_5m_input_tokens: M / 2, ephemeral_1h_input_tokens: M / 2 }))).toBe(cents(6.5))
+    expect(cents(costOf('claude-haiku-5-5', { input_tokens: 100_000 }))).toBe(cents(0.01))
+    expect(cents(costOf('claude-haiku-5-5', { input_tokens: 100_001 }))).toBe(cents(0.0500005))
+    expect(cents(costOf('claude-haiku-5-5', { input_tokens: 300_000 }, true))).toBe(cents(0.03))
+    const ended = finishRun(run({ steps: 0, model: 'claude-haiku-5-5' }), true, 9, { model: 'claude-haiku-5-5', input_tokens: 300_000 })
+    expect(cents(ended.costUsd)).toBe(cents(0.03))
   })
 
   test('Haiku 5.5 bills long prompts at the higher tier', () => {
@@ -226,7 +248,7 @@ describe('drawing', () => {
     const withTotal = headerSvg(600, 'Aura flow', totals, 250.47, null, 'claude')
     expect(withTotal).toContain('>Session cost<')
     expect(withTotal).toContain('>Agent cost<')
-    expect(withTotal).toContain('>$250.47<')
+    expect(withTotal).toContain('>≈$250.47<')
     expect(withTotal).toContain('≈$5.16')
     expect(headerSvg(600, 'Aura flow', totals, null, null, 'claude')).not.toContain('Session')
   })
@@ -269,7 +291,7 @@ describe('drawing', () => {
   test('the compact strip carries the session total and leaves room for it', () => {
     const totals = { cost: 1, tokens: 1_000 }
     const strip = stripLayout(600, '⊞ Expand', 30, totals, 250.47, 34)
-    expect(summaryText(strip.summary)).toContain('session $250.47 · main ctx 34%')
+    expect(summaryText(strip.summary)).toContain('session ≈$250.47 · main ctx 34%')
     expect(strip.fit).toBeLessThan(stripLayout(600, '⊞ Expand', 30, totals, null, null).fit)
   })
 
@@ -278,7 +300,7 @@ describe('drawing', () => {
     const narrow = stripLayout(300, '⊞ Expand', 11, totals, 17.07, 22)
     expect(summaryText(narrow.summary)).not.toContain('4.4M')
     expect(narrow.fit).toBeGreaterThanOrEqual(2)
-    expect(summaryText(stripLayout(900, '⊞ Expand', 11, totals, 17.07, 22).summary)).toBe('≈$17.74 · 4.4M · session $17.07 · main ctx 22%')
+    expect(summaryText(stripLayout(900, '⊞ Expand', 11, totals, 17.07, 22).summary)).toBe('≈$17.74 · 4.4M · session ≈$17.07 · main ctx 22%')
     const hot = stripLayout(312, '⊞ Expand', 12, totals, 17.07, 86)
     expect(hot.summary.some(part => part.isHot && part.text === 'main ctx 86%')).toBe(true)
   })

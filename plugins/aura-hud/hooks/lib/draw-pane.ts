@@ -182,7 +182,7 @@ const tilesOf = (t: Totals, total: number | null, context: number | null): (read
     [S.cost, '≈' + fmtUsd(t.cost)],
     [S.tokens, fmtTokens(t.tokens)],
   ]
-  if (total !== null) tiles.push([S.session, fmtUsd(total)])
+  if (total !== null) tiles.push([S.session, `≈${fmtUsd(total)}`])
   if (context !== null) tiles.push([S.context, `${context}%`])
   return tiles
 }
@@ -206,7 +206,7 @@ const summariesOf = (t: Totals, total: number | null, context: number | null): S
   const part = (text: string, isHot = false): SummaryPart => ({ text, isHot })
   const cost = part(`≈${fmtUsd(t.cost)}`)
   const tokens = part(fmtTokens(t.tokens))
-  const session = total === null ? null : part(`${S.sessionWord} ${fmtUsd(total)}`)
+  const session = total === null ? null : part(`${S.sessionWord} ≈${fmtUsd(total)}`)
   const ctx = context === null ? null : part(`${S.contextWord} ${context}%`, context >= HOT_CONTEXT)
   const ladder = [[cost, tokens, session, ctx], [cost, session, ctx], [cost, ctx], ctx?.isHot ? [ctx] : [cost]]
   return ladder.map(parts => parts.filter((x): x is SummaryPart => x !== null))

@@ -109,7 +109,7 @@ export const paneTree = (ui: Elements[RenderSurface], v: PaneView, act: PaneActi
   const t = totalsOf(list)
   const title = f && !f.isFinished ? f.title : ''
   const isEmpty = list.length === 0 && planned.length === 0
-  const sessionText = [v.total === null ? '' : `${S.sessionWord} ${fmtUsd(v.total)}`, v.context === null ? '' : `${S.contextWord} ${v.context}%`]
+  const sessionText = [v.total === null ? '' : `${S.sessionWord} ≈${fmtUsd(v.total)}`, v.context === null ? '' : `${S.contextWord} ${v.context}%`]
     .filter(Boolean)
     .join(' · ')
   const summary = [`≈${fmtUsd(t.cost)}`, `${fmtTokens(t.tokens)} ${plural(t.tokens, 'token', 'tokens')}`, sessionText]

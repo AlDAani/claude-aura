@@ -159,7 +159,7 @@ export const finishRun = (a: AgentRun, isAnswer: boolean, at: number, usage?: Us
   const ended = { ...a, status, endedAt: at }
   if (a.steps > 0 || !usage) return ended
   const model = usage.model || a.model
-  return { ...ended, model, tokens: sumUsage(usage), costUsd: costOf(model, usage) }
+  return { ...ended, model, tokens: sumUsage(usage), costUsd: costOf(model, usage, true) }
 }
 
 export const applyStepReport = (a: AgentRun, input: StepInput): AgentRun => {
