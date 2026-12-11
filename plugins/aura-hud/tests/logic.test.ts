@@ -33,7 +33,7 @@ import { fitBold, fitText, fmtCost, textWidth } from '../hooks/lib/format'
 import { toolsHeight, toolsSvg } from '../hooks/lib/draw-history'
 import { historyOf, toolName } from '../hooks/lib/history'
 import type { ToolItem } from '../hooks/lib/history'
-import { contextPercentOf, costOf, ratesOf, windowOf } from '../hooks/lib/model'
+import { compactWindowsOf, contextPercentOf, costOf, ratesOf, windowOf } from '../hooks/lib/model'
 import { lookOfTheme, paletteCss, paletteOf } from '../hooks/lib/palette'
 import { addRun, costumeOf, crewOf, finishRun, newCostumeOf, tierOf } from '../hooks/lib/runs'
 import { plural } from '../hooks/lib/strings'
@@ -100,6 +100,14 @@ describe('prices and context windows', () => {
     expect(windowOf('claude-sonnet-4-5[1m]')).toBe(1_000_000)
     expect(windowOf('claude-opus-4-6')).toBe(1_000_000)
     expect(windowOf('claude-fable-5-1')).toBe(1_000_000)
+    const limits = compactWindowsOf({ 'claude-opus-5-5': { effortLevel: 'high', autoCompactWindow: 300_000 }, 'claude-haiku-4-5': { autoCompactWindow: 900_000 }, x: 'y' })
+    expect(limits).toEqual({ 'claude-opus-5-5': 300_000, 'claude-haiku-4-5': 900_000 })
+    expect(windowOf('claude-opus-5-5', limits)).toBe(300_000)
+    expect(windowOf('claude-opus-5-5[1m]', limits)).toBe(300_000)
+    expect(windowOf('us.anthropic.claude-opus-5-5-v1:0', limits)).toBe(300_000)
+    expect(windowOf('claude-haiku-4-5', limits)).toBe(200_000)
+    expect(windowOf('claude-sonnet-5-5', limits)).toBe(1_000_000)
+    expect(compactWindowsOf(undefined)).toEqual({})
   })
 })
 
@@ -794,6 +802,9 @@ describe('workflows', () => {
     expect(contextPercentOf({ window: 1_000_000, percent: 87.6 })).toBe(88)
     expect(contextPercentOf({ window: 1_000_000, breakdown: { totalTokens: 92_000 } })).toBe(9)
     expect(contextPercentOf({ window: 1_000_000 })).toBeNull()
+    expect(contextPercentOf({ window: 1_000_000, tokens: 150_000, percent: 15 }, 300_000)).toBe(50)
+    expect(contextPercentOf({ window: 1_000_000, tokens: 150_000, percent: 15 }, 0)).toBe(15)
+    expect(contextPercentOf({ window: 1_000_000, tokens: 150_000, percent: 15, breakdown: { totalTokens: 149_000, rawMaxTokens: 300_000 } })).toBe(50)
     expect(contextPercentOf({ window: 200_000, breakdown: { totalTokens: 500_000 } })).toBe(100)
   })
 })

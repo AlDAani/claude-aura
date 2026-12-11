@@ -67,7 +67,7 @@ export const costOf = (model: string, u: Usage, isSummed = false): number => {
   )
 }
 
-export const windowOf = (model: string): number => {
+const modelWindowOf = (model: string): number => {
   if (/\[1m\]/i.test(model)) return 1_000_000
   const v = versionOf(model)
   if (!v) return 1_000_000
@@ -76,11 +76,44 @@ export const windowOf = (model: string): number => {
   return atLeast(v, 4, 6) ? 1_000_000 : 200_000
 }
 
-export type ContextFill = { percent?: number; window: number; breakdown?: { totalTokens: number } }
+export type CompactWindows = Readonly<Record<string, number>>
+
+const sameModel = (a: string, b: string): boolean => {
+  const x = versionOf(a)
+  const y = versionOf(b)
+  return x !== null && y !== null && x.family === y.family && x.major === y.major && x.minor === y.minor
+}
+
+export const compactWindowsOf = (modelSettings: unknown): CompactWindows => {
+  if (typeof modelSettings !== 'object' || modelSettings === null) return {}
+  const found: Record<string, number> = {}
+  for (const [model, entry] of Object.entries(modelSettings)) {
+    const limit = typeof entry === 'object' && entry !== null ? (entry as { autoCompactWindow?: unknown }).autoCompactWindow : undefined
+    if (typeof limit === 'number' && Number.isFinite(limit) && limit > 0) found[model] = limit
+  }
+  return found
+}
+
+export const windowOf = (model: string, limits: CompactWindows = {}): number => {
+  const full = modelWindowOf(model)
+  const bare = model.replace(/\[.*\]$/, '')
+  const limit = limits[bare] ?? Object.entries(limits).find(([id]) => sameModel(id, bare))?.[1]
+  return limit === undefined ? full : Math.min(full, limit)
+}
+
+export type ContextFill = {
+  tokens?: number
+  percent?: number
+  window: number
+  breakdown?: { totalTokens: number; rawMaxTokens?: number }
+}
 
 export const wholePercent = (n: number): number | null => (Number.isFinite(n) ? Math.max(0, Math.min(100, Math.round(n))) : null)
 
-export const contextPercentOf = (c: ContextFill): number | null => {
+export const contextPercentOf = (c: ContextFill, limit?: number): number | null => {
+  const max = c.breakdown?.rawMaxTokens ?? limit
+  if (typeof c.tokens === 'number' && max !== undefined && max > 0) return wholePercent((c.tokens / max) * 100)
+  if (c.breakdown && max !== undefined && max > 0) return wholePercent((c.breakdown.totalTokens / max) * 100)
   if (typeof c.percent === 'number') return wholePercent(c.percent)
   return c.breakdown && c.window > 0 ? wholePercent((c.breakdown.totalTokens / c.window) * 100) : null
 }

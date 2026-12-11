@@ -330,6 +330,40 @@ test('after a compaction the main context shows the new size instead of the old 
   expect(await drawn($, 'terminal')).toContain('main ctx 9%')
 })
 
+test('context counts against the window the session compacts at, for the session and for each agent', async ($, on) => {
+  let limit = 300_000
+  const clock = mock.clock(on, { now: 1_000 })
+  on('ui.open', () => PLACED)
+  on('settings.read', () => ({ value: { modelSettings: { 'claude-opus-5-5': { effortLevel: 'high', autoCompactWindow: 300_000 } } } }))
+  on('session.start', (_engine, e) => ({ cwd: e.cwd }))
+  on('tool.register', (_engine, e) => ({ value: { tool: e.name } }))
+  on('command.register', (_engine, e) => ({ value: { command: e.name } }))
+  on('session.measure', (_engine, e) => ({ changed: e.changed }))
+  on('session.usage', (_engine, e) => ({
+    value: {
+      startedAt: 0,
+      context: { window: WINDOW, tokens: 150_000, percent: 15, ...(e?.breakdown ? { breakdown: { ...breakdown(151_000), maxTokens: limit, rawMaxTokens: limit } } : {}) },
+      rateLimits: [],
+    },
+  }))
+  on('agent.spawn', () => ({ agentId: 'a1', model: 'claude-opus-5-5' }))
+  on('turn.step', async function* (_engine, e) {
+    return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: 'end_turn' as const, usage: { ...OPUS_STEP, input_tokens: 29_800 } }
+  })
+  await $.session.start({ cwd: '/work', surface: 'desktop', isInteractive: true })
+  await $.session.measure({ context: { window: WINDOW, tokens: 150_000, percent: 15 }, rateLimits: [], changed: ['context'] })
+  await $.session.measure({ context: { window: WINDOW, tokens: 151_500, percent: 15 }, rateLimits: [], changed: ['context'] })
+  expect(await drawn($, 'terminal')).toContain('main ctx 51%')
+  await $.agent.spawn({ ...SPAWN, description: 'Read the export', subagentType: 'Explore', tool_use_id: 't1' })
+  await drain($.turn.step({ turnId: 'turn-1', index: 0, model: 'claude-opus-5-5', messageCount: 2, agentId: 'a1' }))
+  await clock.advance(1_000)
+  expect(await drawn($, 'terminal')).toContain('"ctx"," ","10","%')
+  limit = WINDOW
+  await clock.advance(6_000)
+  await $.session.measure({ context: { window: WINDOW, tokens: 151_500, percent: 15 }, rateLimits: [], changed: ['context'] })
+  expect(await drawn($, 'terminal')).toContain('main ctx 15%')
+})
+
 test('an agent step re-estimates the main context once the engine stops reporting it', async ($, on) => {
   let percent: number | undefined = 88
   const clock = mock.clock(on, { now: 1_000 })

@@ -4,6 +4,7 @@ import { MAX_RUNS, WORKER_PREFIX, WORKER_TIERS, WORKFLOW_AGENT } from './consts'
 import type { StepInput } from './flow'
 import { norm } from './format'
 import { costOf, sumUsage, windowOf } from './model'
+import type { CompactWindows } from './model'
 import type { Usage } from './model'
 
 export type Planned = PlannedTask & { n: number }
@@ -106,7 +107,7 @@ export const ctxOf = (a: AgentRun): number =>
   a.contextMax ? Math.min(100, Math.round((a.contextTokens / a.contextMax) * 100)) : 0
 
 
-export const addRun = (list: readonly AgentRun[], e: SpawnInput, started: SpawnResult, at: number, workflow?: string): AgentRun[] => {
+export const addRun = (list: readonly AgentRun[], e: SpawnInput, started: SpawnResult, at: number, workflow?: string, limits: CompactWindows = {}): AgentRun[] => {
   const key = norm(e.description)
   const round = 1 + (key ? list.filter(a => a.workflow === workflow && norm(a.description) === key).length : 0)
   const run: AgentRun = {
@@ -120,7 +121,7 @@ export const addRun = (list: readonly AgentRun[], e: SpawnInput, started: SpawnR
     status: 'running',
     startedAt: at,
     contextTokens: 0,
-    contextMax: windowOf(started.model),
+    contextMax: windowOf(started.model, limits),
     tokens: 0,
     costUsd: 0,
     steps: 0,
@@ -138,7 +139,7 @@ export const patchRun = (list: AgentRun[], agentId: string, change: (a: AgentRun
   return next
 }
 
-export const applyStep = (a: AgentRun, model: string, effort: string | undefined, u: Usage): AgentRun => {
+export const applyStep = (a: AgentRun, model: string, effort: string | undefined, u: Usage, limits: CompactWindows = {}): AgentRun => {
   const used = sumUsage(u)
   return {
     ...a,
@@ -147,7 +148,7 @@ export const applyStep = (a: AgentRun, model: string, effort: string | undefined
     status: 'running',
     endedAt: undefined,
     contextTokens: used,
-    contextMax: windowOf(model),
+    contextMax: windowOf(model, limits),
     tokens: a.tokens + used,
     costUsd: a.costUsd + costOf(model, u),
     steps: a.steps + 1,

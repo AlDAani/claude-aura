@@ -7,7 +7,8 @@ import { MAX_NOTE, MAX_STEPS, MAX_TASK_TITLE, MAX_TASKS, MAX_TITLE, PHASES, WORK
 import { blank, isNewFlow, label, merge, readProgress, readStep, workerFlow } from './lib/flow'
 import { historyOf } from './lib/history'
 import type { History } from './lib/history'
-import { contextPercentOf } from './lib/model'
+import { compactWindowsOf, contextPercentOf } from './lib/model'
+import type { CompactWindows, ContextFill } from './lib/model'
 import { toggledSection } from './lib/panel'
 import { isLookSetting, lookOfTheme, paletteOf } from './lib/palette'
 import { addRun, applyStep, applyStepReport, crewOf, finishRun, isWorkerType, patchRun, sameCrew } from './lib/runs'
@@ -47,6 +48,10 @@ const RECOUNT_EVERY_MS = 5_000
 
 const histories = new Map<string, { key: string; found: History | string }>()
 const recounted = { at: Number.NEGATIVE_INFINITY }
+const limits: { byModel: CompactWindows; main: { window: number; limit: number; at: number } } = {
+  byModel: {},
+  main: { window: 0, limit: 0, at: Number.NEGATIVE_INFINITY },
+}
 
 const quietly = async (work: () => Promise<unknown>): Promise<void> => {
   try {
@@ -74,14 +79,22 @@ async function setTotal($: EngineInterface, usd: number | undefined): Promise<vo
   await update($, total, prev => (prev === next ? prev : next))
 }
 
-async function setContext($: EngineInterface, percent: number | undefined): Promise<void> {
-  if (typeof percent !== 'number' || !Number.isFinite(percent)) return
-  const next = Math.max(0, Math.min(100, Math.round(percent)))
+async function loadLimits($: EngineInterface): Promise<void> {
+  limits.byModel = compactWindowsOf(await $.settings.read({ key: 'modelSettings' }))
+}
+
+async function setContext($: EngineInterface, context: ContextFill): Promise<void> {
+  const at = await $.clock.now()
+  if (limits.main.window !== context.window || at - limits.main.at >= RECOUNT_EVERY_MS) return recountContext($)
+  const next = contextPercentOf(context, limits.main.limit)
+  if (next === null) return
   await update($, mainContext, prev => (prev === next ? prev : next))
 }
 
 async function recountContext($: EngineInterface): Promise<void> {
   const { context } = await $.session.usage({ breakdown: 'summary' })
+  const limit = context.breakdown?.rawMaxTokens
+  limits.main = { window: context.window, limit: typeof limit === 'number' && limit > 0 ? limit : 0, at: await $.clock.now() }
   const next = contextPercentOf(context)
   await update($, mainContext, prev => (prev === next ? prev : next))
 }
@@ -93,7 +106,7 @@ async function recountSoon($: EngineInterface): Promise<void> {
 async function syncTotal($: EngineInterface, isFresh = false): Promise<void> {
   const usage = await $.session.usage()
   await setTotal($, usage.cost?.usd)
-  if (typeof usage.context.percent === 'number') return setContext($, usage.context.percent)
+  if (typeof usage.context.percent === 'number') return setContext($, usage.context)
   const at = await $.clock.now()
   if (!isFresh && at - recounted.at < RECOUNT_EVERY_MS) return
   recounted.at = at
@@ -158,6 +171,7 @@ async function setLook($: EngineInterface, args: string): Promise<string> {
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     const started = await next(e)
+    await quietly(() => loadLimits($))
     await $.tool.register({
       name: 'progress',
       description:
@@ -225,7 +239,7 @@ export const register: Register = on => {
   on('session.measure', async ($, e, next) => {
     const measured = await next(e)
     await quietly(() => setTotal($, e.cost?.usd))
-    await quietly(() => (typeof e.context.percent === 'number' ? setContext($, e.context.percent) : recountContext($)))
+    await quietly(() => (typeof e.context.percent === 'number' ? setContext($, e.context) : recountContext($)))
     return measured
   })
 
@@ -289,7 +303,7 @@ export const register: Register = on => {
       const at = await $.clock.now()
       const wasIdle = (await read($, crew)).running === 0
       const group = e.workflow ? await joinWorkflow($, { runId: e.workflow.runId, callId: e.tool_use_id, name: '', phases: [] }) : undefined
-      await update($, agents, list => addRun(list, e, started, at, group))
+      await update($, agents, list => addRun(list, e, started, at, group, limits.byModel))
       if (isWorkerType(e.subagentType)) await update($, flow, workerFlow)
       await syncCrew($)
       if (wasIdle) await autoOpen($, `agents-${at}`)
@@ -310,7 +324,7 @@ export const register: Register = on => {
       await update($, agents, list =>
         patchRun(list, agentId, a => {
           seen.woke = a.status !== 'running'
-          return applyStep(a, model, effort, usage)
+          return applyStep(a, model, effort, usage, limits.byModel)
         }),
       )
       if (seen.woke) await syncCrew($)
