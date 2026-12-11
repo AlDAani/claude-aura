@@ -50,7 +50,7 @@ const drain = async <C, R>(stream: AsyncGenerator<C, R>): Promise<R> => {
 }
 
 const foldKey = async (ui: { drawn: () => Promise<unknown> }): Promise<string> =>
-  JSON.stringify(await ui.drawn()).match(/"key":"(fold-[^"]+)"/)?.[1] ?? ''
+  [...JSON.stringify(await ui.drawn()).matchAll(/"key":"(fold-[^"]+)"/g)].map(m => m[1] ?? '').find(k => !/-(box|end)$/.test(k)) ?? ''
 
 test('a worker launch opens the agents panel and lists the run', async ($, on) => {
   const opened: string[] = []
@@ -429,11 +429,15 @@ test('controls highlight on hover without underlines, and section headers carry 
     if (surface === 'desktop') {
       const rowKey = JSON.stringify(await ui.drawn()).match(/"key":"(row-[^"]+)"/)?.[1] ?? ''
       const row = await ui.find({ key: rowKey })
-      const cover = row?.children?.at(-1)
+      const [start, end] = (row?.children ?? []).slice(-2).map(c => JSON.stringify(c))
       expect(JSON.stringify(row)).toContain('›')
-      expect(JSON.stringify(cover)).toMatch(/"position":"absolute","top":0,"left":0,"right":0,"bottom":0/)
-      expect(JSON.stringify(cover)).toContain('"key":"open-a1","label":"Map the code"')
-      expect(JSON.stringify(row)).not.toContain('backgroundColor')
+      expect(JSON.stringify(await ui.drawn())).toMatch(new RegExp(`"key":"${rowKey}"[^}]*\\},"hover":\\{"backgroundColor"`))
+      expect(start).toMatch(/"position":"absolute","top":0,"bottom":0,"left":0,"flexDirection":"row","alignItems":"stretch"/)
+      expect(end).toMatch(/"position":"absolute","top":0,"bottom":0,"right":0,"flexDirection":"row","alignItems":"stretch"/)
+      expect(start).toContain('"key":"open-a1","label":"Map the code"')
+      expect(start).toContain('"hover":{"backgroundColor":"#00000000"}')
+      expect(end).toContain('"key":"open-a1-end","label":"Map the code"')
+      expect(start).not.toMatch(/\\n/)
     }
     await ui.press({ key: 'section-running' })
     expect((await ui.find({ key: 'section-running' }))?.text).toContain('Running 1 ▸')

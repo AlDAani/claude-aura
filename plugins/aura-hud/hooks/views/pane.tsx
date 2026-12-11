@@ -44,7 +44,10 @@ import { plural, S } from '../lib/strings'
 import { failedPart, groupParts, groupsOf, isGroupOpen, linesOf, noteOf, sectionsOf, shortTitleOf } from '../lib/workflows'
 import type { Group, GroupLine, Item, SectionNote } from '../lib/workflows'
 
-const ROW_FILL = `\n\n${'\u2003'.repeat(200)}`
+const FILL_GLYPH = '\u2003'
+const FILL_EM_MAX = 16
+const HOVER_TINT = 'rgba(128,128,128,.12)'
+const CLEAR = '#00000000'
 const OPEN_GLYPH = '›'
 const OPEN_W = 3
 const STATUS_GLYPH: Readonly<Record<AgentStatus, string>> = { running: '●', done: '✓', failed: '✗' }
@@ -197,18 +200,22 @@ export const paneTree = (ui: Elements[RenderSurface], v: PaneView, act: PaneActi
         onPress={act.toggleCompact}
       />
     )
-    const wholeRow = (key: string, label: string, onPress: () => void) => (
-      <Box position="absolute" top={0} left={0} right={0} bottom={0} flexDirection="row">
-        <Button key={key} plain label={label} onPress={onPress}>
-          <Text>{ROW_FILL}</Text>
-        </Button>
-      </Box>
-    )
+    const wholeRow = (key: string, label: string, width: number, onPress: () => void) => {
+      const fill = FILL_GLYPH.repeat(Math.max(1, Math.floor((width - 8) / FILL_EM_MAX)))
+      const half = (id: string, side: { left: 0 } | { right: 0 }) => (
+        <Box key={`${id}-box`} position="absolute" top={0} bottom={0} {...side} flexDirection="row" alignItems="stretch">
+          <Button key={id} plain label={label} hover={{ backgroundColor: CLEAR }} onPress={onPress}>
+            <Text>{fill}</Text>
+          </Button>
+        </Box>
+      )
+      return [half(key, { left: 0 }), half(`${key}-end`, { right: 0 })]
+    }
     const runRow = (a: AgentRun, width: number, name = a.description || a.type) => {
       const bodyW = width - CRAB_W
       const agentId = a.agentId
       return (
-        <Box key={`row-${a.id}`} flexDirection="row">
+        <Box key={`row-${a.id}`} flexDirection="row" hover={agentId ? { backgroundColor: HOVER_TINT } : undefined}>
           <Svg source={rowCrabSvg(a, lookId, at)} alt={`${tierOf(a.type)} crab, ${stateWord(a.status)}`} width={CRAB_W} height={rowHeightOf(a)} />
           <Box flexDirection="column" flexGrow={1} paddingTop="xs">
             <Box flexDirection="row" alignItems="center">
@@ -227,7 +234,7 @@ export const paneTree = (ui: Elements[RenderSurface], v: PaneView, act: PaneActi
             </Box>
             <Svg source={rowDetailsSvg(bodyW, a, lookId)} alt={rowAlt(a)} width={bodyW} height={bodyHeightOf(a)} />
           </Box>
-          {agentId ? wholeRow(`open-${a.id}`, name, () => act.openRun(a.id)) : null}
+          {agentId ? wholeRow(`open-${a.id}`, name, width, () => act.openRun(a.id)) : null}
         </Box>
       )
     }
@@ -253,7 +260,7 @@ export const paneTree = (ui: Elements[RenderSurface], v: PaneView, act: PaneActi
       const bodyW = W - CRAB_W
       return (
         <Box key={`wf-${g.id}`} flexDirection="column">
-          <Box key={`wf-head-${g.id}`} flexDirection="row">
+          <Box key={`wf-head-${g.id}`} flexDirection="row" hover={{ backgroundColor: HOVER_TINT }}>
             <Svg source={groupIconSvg(g.tone, rows.length > 0, lookId)} alt={S.workflowWord} width={CRAB_W} height={GROUP_H} />
             <Box flexDirection="column" flexGrow={1} paddingTop="xs">
               <Text>
@@ -262,7 +269,7 @@ export const paneTree = (ui: Elements[RenderSurface], v: PaneView, act: PaneActi
               </Text>
               <Svg source={groupBodySvg(bodyW, g, lookId)} alt={groupAlt(g)} width={bodyW} height={GROUP_BODY_H} />
             </Box>
-            {wholeRow(`fold-${g.id}`, g.name, () => act.toggleGroup(g.id, isOpen))}
+            {wholeRow(`fold-${g.id}`, g.name, W, () => act.toggleGroup(g.id, isOpen))}
           </Box>
           {rows.length > 0 && (
             <Box flexDirection="row">
