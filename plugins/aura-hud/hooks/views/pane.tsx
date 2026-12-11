@@ -19,6 +19,8 @@ import {
   PLANNED_H,
   plannedSvg,
   RAIL_W,
+  phaseHeadSvg,
+  PHASE_H,
   railOf,
   railSvg,
   rowCrabSvg,
@@ -39,10 +41,10 @@ import type { SectionKey } from '../lib/panel'
 import { paletteOf, tierHex } from '../lib/palette'
 import { ctxOf, kindOf, plannedOf, progressOf, showsSteps, tierOf, totalsOf } from '../lib/runs'
 import { plural, S } from '../lib/strings'
-import { failedPart, groupParts, groupsOf, isGroupOpen, noteOf, rowsOf, sectionsOf } from '../lib/workflows'
-import type { Group, Item, SectionNote } from '../lib/workflows'
+import { failedPart, groupParts, groupsOf, isGroupOpen, linesOf, noteOf, sectionsOf, shortTitleOf } from '../lib/workflows'
+import type { Group, GroupLine, Item, SectionNote } from '../lib/workflows'
 
-const HOVER_TINT = 'rgba(128,128,128,.12)'
+const ROW_FILL = `\n\n${'\u2003'.repeat(200)}`
 const OPEN_GLYPH = '›'
 const OPEN_W = 3
 const STATUS_GLYPH: Readonly<Record<AgentStatus, string>> = { running: '●', done: '✓', failed: '✗' }
@@ -146,8 +148,7 @@ export const paneTree = (ui: Elements[RenderSurface], v: PaneView, act: PaneActi
       </Box>
     )
   }
-  const titleOf = (a: AgentRun, width: number) => {
-    const title = width > 0 ? fitText(a.description || a.type, TITLE_SIZE, width) : a.description || a.type
+  const titleOf = (a: AgentRun, title: string) => {
     return a.agentId ? (
       <Button key={`open-${a.id}`} plain onPress={() => act.openRun(a.id)}>
         <Text bold>{title}</Text>
@@ -156,9 +157,9 @@ export const paneTree = (ui: Elements[RenderSurface], v: PaneView, act: PaneActi
       <Text bold>{title}</Text>
     )
   }
-  const groupTitle = (g: Group, isOpen: boolean, width: number) => (
+  const groupTitle = (g: Group, isOpen: boolean) => (
     <Button key={`fold-${g.id}`} plain onPress={() => act.toggleGroup(g.id, isOpen)}>
-      <Text bold>{width > 0 ? fitText(g.name, TITLE_SIZE, width) : g.name}</Text>
+      <Text bold>{g.name}</Text>
       <Text dimColor>{isOpen ? OPEN : SHUT}</Text>
     </Button>
   )
@@ -196,11 +197,18 @@ export const paneTree = (ui: Elements[RenderSurface], v: PaneView, act: PaneActi
         onPress={act.toggleCompact}
       />
     )
-    const runRow = (a: AgentRun, width: number) => {
+    const wholeRow = (key: string, label: string, onPress: () => void) => (
+      <Box position="absolute" top={0} left={0} right={0} bottom={0} flexDirection="row">
+        <Button key={key} plain label={label} onPress={onPress}>
+          <Text>{ROW_FILL}</Text>
+        </Button>
+      </Box>
+    )
+    const runRow = (a: AgentRun, width: number, name = a.description || a.type) => {
       const bodyW = width - CRAB_W
-      const name = a.description || a.type
+      const agentId = a.agentId
       return (
-        <Box key={`row-${a.id}`} flexDirection="row" hover={{ backgroundColor: HOVER_TINT }}>
+        <Box key={`row-${a.id}`} flexDirection="row">
           <Svg source={rowCrabSvg(a, lookId, at)} alt={`${tierOf(a.type)} crab, ${stateWord(a.status)}`} width={CRAB_W} height={rowHeightOf(a)} />
           <Box flexDirection="column" flexGrow={1} paddingTop="xs">
             <Box flexDirection="row" alignItems="center">
@@ -209,39 +217,52 @@ export const paneTree = (ui: Elements[RenderSurface], v: PaneView, act: PaneActi
                   {fitText(name, TITLE_SIZE, bodyW - OPEN_W * 8 - 8)}
                 </Text>
               </Box>
-              {a.agentId ? (
+              {agentId ? (
                 <Box flexDirection="row" width={OPEN_W} justifyContent="center">
-                  <Button
-                    key={`open-${a.id}`}
-                    plain
-                    dimColor
-                    label={name}
-                    hover={{ color: tierHex(palette, accentOfRun(a)), dimColor: false, bold: true }}
-                    onPress={() => act.openRun(a.id)}
-                  >
+                  <Text dimColor hover={{ color: tierHex(palette, accentOfRun(a)), dimColor: false, bold: true }}>
                     {OPEN_GLYPH}
-                  </Button>
+                  </Text>
                 </Box>
               ) : null}
             </Box>
             <Svg source={rowDetailsSvg(bodyW, a, lookId)} alt={rowAlt(a)} width={bodyW} height={bodyHeightOf(a)} />
           </Box>
+          {agentId ? wholeRow(`open-${a.id}`, name, () => act.openRun(a.id)) : null}
         </Box>
       )
     }
     const groupBlock = (g: Group) => {
       const isOpen = isGroupOpen(g, p.openGroups)
-      const rows = isOpen ? rowsOf(g) : []
-      const rail = railOf(rows)
+      const lines = isOpen ? linesOf(g) : []
+      const rows = lines.flatMap(l => (l.kind === 'run' ? [l.run] : []))
+      const rail = railOf(lines.map(l => (l.kind === 'phase' ? PHASE_H : rowHeightOf(l.run))))
+      const isPhased = g.phases.length > 0
+      const lineOf = (l: GroupLine) =>
+        l.kind === 'phase' ? (
+          <Box key={`ph-${g.id}-${l.phase.name}`} flexDirection="row">
+            <Svg
+              source={phaseHeadSvg(W - RAIL_W, l.phase, g.tone, lookId)}
+              alt={`${l.phase.name}: ${l.phase.done + l.phase.failed} of ${l.phase.runs.length} ${plural(l.phase.runs.length, 'agent', 'agents')} finished`}
+              width={W - RAIL_W}
+              height={PHASE_H}
+            />
+          </Box>
+        ) : (
+          runRow(l.run, W - RAIL_W, shortTitleOf(l.run, isPhased))
+        )
       const bodyW = W - CRAB_W
       return (
         <Box key={`wf-${g.id}`} flexDirection="column">
-          <Box key={`wf-head-${g.id}`} flexDirection="row" hover={{ backgroundColor: HOVER_TINT }}>
+          <Box key={`wf-head-${g.id}`} flexDirection="row">
             <Svg source={groupIconSvg(g.tone, rows.length > 0, lookId)} alt={S.workflowWord} width={CRAB_W} height={GROUP_H} />
             <Box flexDirection="column" flexGrow={1} paddingTop="xs">
-              {groupTitle(g, isOpen, bodyW - 24)}
+              <Text>
+                <Text bold>{fitText(g.name, TITLE_SIZE, bodyW - 24)}</Text>
+                <Text dimColor>{isOpen ? OPEN : SHUT}</Text>
+              </Text>
               <Svg source={groupBodySvg(bodyW, g, lookId)} alt={groupAlt(g)} width={bodyW} height={GROUP_BODY_H} />
             </Box>
+            {wholeRow(`fold-${g.id}`, g.name, () => act.toggleGroup(g.id, isOpen))}
           </Box>
           {rows.length > 0 && (
             <Box flexDirection="row">
@@ -252,7 +273,7 @@ export const paneTree = (ui: Elements[RenderSurface], v: PaneView, act: PaneActi
                 height={rail.height}
               />
               <Box flexDirection="column" flexGrow={1}>
-                {rows.map(a => runRow(a, W - RAIL_W))}
+                {lines.map(lineOf)}
               </Box>
             </Box>
           )}
@@ -338,7 +359,7 @@ export const paneTree = (ui: Elements[RenderSurface], v: PaneView, act: PaneActi
   const cols = Math.max(24, v.bodyColumns || 40)
   const barW = Math.max(6, Math.min(20, cols - 34))
   const statusColor = (status: AgentStatus, color: string) => (status === 'failed' ? 'error' : status === 'done' ? 'success' : color)
-  const row = (a: AgentRun) => {
+  const row = (a: AgentRun, name = a.description || a.type) => {
     const color = tierHex(palette, tierOf(a.type))
     const kind = kindOf(a)
     const ctx = ctxOf(a)
@@ -348,7 +369,7 @@ export const paneTree = (ui: Elements[RenderSurface], v: PaneView, act: PaneActi
       <Box key={a.id} flexDirection="column" marginBottom={1}>
         <Box flexDirection="row" gap={1}>
           <Text color={color}>▣</Text>
-          {titleOf(a, 0)}
+          {titleOf(a, name)}
           <Text color={statusColor(a.status, color)}>{STATUS_GLYPH[a.status]}</Text>
         </Box>
         <Text dimColor wrap="truncate-end">
@@ -377,7 +398,7 @@ export const paneTree = (ui: Elements[RenderSurface], v: PaneView, act: PaneActi
       <Box key={`wf-${g.id}`} flexDirection="column" marginBottom={1}>
         <Box key={`wf-head-${g.id}`} flexDirection="row" gap={1}>
           <Text color={color}>◆</Text>
-          {groupTitle(g, isOpen, 0)}
+          {groupTitle(g, isOpen)}
           <Text color={statusColor(g.status, color)}>{STATUS_GLYPH[g.status]}</Text>
         </Box>
         <Text wrap="truncate-end">
@@ -398,7 +419,22 @@ export const paneTree = (ui: Elements[RenderSurface], v: PaneView, act: PaneActi
         </Text>
         {isOpen && (
           <Box flexDirection="column" marginLeft={2} marginTop={1}>
-            {rowsOf(g).map(row)}
+            {linesOf(g).map(l =>
+              l.kind === 'phase' ? (
+                <Text key={`ph-${l.phase.name}`} wrap="truncate-end">
+                  <Text color={color} bold>
+                    {l.phase.name}
+                  </Text>
+                  <Text dimColor>
+                    {' '}
+                    {l.phase.done + l.phase.failed}/{l.phase.runs.length}
+                  </Text>
+                  {l.phase.failed ? <Text color="error"> · {l.phase.failed} {S.isFailed}</Text> : null}
+                </Text>
+              ) : (
+                row(l.run, shortTitleOf(l.run, g.phases.length > 0))
+              ),
+            )}
           </Box>
         )}
       </Box>

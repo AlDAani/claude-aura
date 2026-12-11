@@ -9,7 +9,7 @@ import type { InkClass } from './palette'
 import type { Costume, Planned, Totals } from './runs'
 import { costumeOf, ctxOf, kindOf, progressOf, showsSteps, tierOf } from './runs'
 import { S } from './strings'
-import type { Group } from './workflows'
+import type { Group, Phase } from './workflows'
 
 const TEXT_CSS = "text{font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','Segoe UI',sans-serif;font-variant-numeric:tabular-nums}"
 
@@ -40,11 +40,15 @@ const TEXT_ROOM = 1.04
 export const GROUP_BODY_H = 30
 export const GROUP_H = 56
 export const RAIL_W = 24
+export const PHASE_H = 30
 const RAIL_X = 15
 const BADGE = 24
 const SEGMENT_H = 4
 const SEGMENT_GAP = 2
 const SEGMENT_MIN = 3
+const PHASE_GAP = 8
+const DOT = 6
+const DOT_GAP = 3
 const RUNNING_TINT = '.32'
 const RAIL_OPACITY = '.45'
 const FAN_OUT =
@@ -404,7 +408,7 @@ const STRIP_ORDER: readonly AgentStatus[] = ['done', 'failed', 'running']
 const segmentOf = (status: AgentStatus, tc: string): string =>
   status === 'failed' ? 'class="er"' : status === 'running' ? `class="${tc}" fill-opacity="${RUNNING_TINT}"` : `class="${tc}"`
 
-const stripOf = (W: number, y: number, statuses: readonly AgentStatus[], tc: string): string => {
+const stripOf = (W: number, y: number, statuses: readonly AgentStatus[], tc: string, clip = 'strip'): string => {
   const n = statuses.length
   if (!n || W < 12) return ''
   const sorted = STRIP_ORDER.flatMap(s => statuses.filter(t => t === s))
@@ -423,8 +427,8 @@ const stripOf = (W: number, y: number, statuses: readonly AgentStatus[], tc: str
     return part
   }).join('')
   return (
-    `<clipPath id="strip"><rect x="0" y="${y}" width="${r1(W)}" height="${SEGMENT_H}" rx="${SEGMENT_H / 2}"/></clipPath>` +
-    `<g clip-path="url(#strip)"><rect class="k" x="0" y="${y}" width="${r1(W)}" height="${SEGMENT_H}"/>${parts}</g>`
+    `<clipPath id="${clip}"><rect x="0" y="${y}" width="${r1(W)}" height="${SEGMENT_H}" rx="${SEGMENT_H / 2}"/></clipPath>` +
+    `<g clip-path="url(#${clip})"><rect class="k" x="0" y="${y}" width="${r1(W)}" height="${SEGMENT_H}"/>${parts}</g>`
   )
 }
 
@@ -457,10 +461,25 @@ const groupCounts = (g: Group): (readonly [string, boolean])[] =>
     ] as const
   ).filter(([text]) => Boolean(text))
 
+const phasedStripOf = (W: number, y: number, phases: readonly Phase[], tc: string): string => {
+  const n = phases.reduce((sum, ph) => sum + ph.runs.length, 0)
+  const each = (W - (n - phases.length) * SEGMENT_GAP - (phases.length - 1) * PHASE_GAP) / n
+  let x = 0
+  return phases
+    .map((ph, i) => {
+      const w = ph.runs.length * each + (ph.runs.length - 1) * SEGMENT_GAP
+      const part = `<g transform="translate(${r1(x)} 0)">${stripOf(w, y, ph.runs.map(a => a.status), tc, `strip${i}`)}</g>`
+      x += w + PHASE_GAP
+      return part
+    })
+    .join('')
+}
+
 export const groupBodySvg = (W: number, g: Group, lookId: Look): string => {
   const statuses = g.runs.map(a => a.status)
   const cost = `≈${fmtCost(g.cost)}`
-  const key = ['group', lookId, W, g.tone, cost, statuses.join(',')].join(SEP)
+  const shape = g.phases.length ? g.phases.map(ph => ph.runs.map(a => a.status).join(',')).join('|') : statuses.join(',')
+  const key = ['group', lookId, W, g.tone, cost, shape].join(SEP)
   const hit = cache.get(key)
   if (hit !== undefined) return hit
   const textW = W - 4
@@ -474,14 +493,39 @@ export const groupBodySvg = (W: number, g: Group, lookId: Look): string => {
   const body =
     `<text x="0" y="12" font-size="11">${line}</text>` +
     `<text class="m" x="${textW}" y="12" text-anchor="end" font-size="11">${xml(cost)}</text>` +
-    stripOf(textW, 20, statuses, tierClass(g.tone))
+    (g.phases.length ? phasedStripOf(textW, 20, g.phases, tierClass(g.tone)) : stripOf(textW, 20, statuses, tierClass(g.tone)))
   return remember(key, svg(W, GROUP_BODY_H, inkCss(paletteOf(lookId), body, GROUP_INK, ALL_TIERS), body))
 }
 
-export const railOf = (rows: readonly AgentRun[]): { height: number; end: number } => {
-  const height = rows.reduce((h, a) => h + rowHeightOf(a), 0)
-  const last = rows.at(-1)
-  return { height, end: last ? r1(height - rowHeightOf(last) / 2 - 1.5) : 0 }
+export const railOf = (heights: readonly number[]): { height: number; end: number } => {
+  const height = heights.reduce((h, n) => h + n, 0)
+  const last = heights.at(-1)
+  return { height, end: last ? r1(height - last / 2 - 1.5) : 0 }
+}
+
+export const phaseHeadSvg = (W: number, ph: Phase, tone: Tier, lookId: Look): string => {
+  const statuses = ph.runs.map(a => a.status)
+  const key = ['phase', lookId, W, tone, ph.name, statuses.join(',')].join(SEP)
+  const hit = cache.get(key)
+  if (hit !== undefined) return hit
+  const tc = tierClass(tone)
+  const count = `${ph.done + ph.failed}/${ph.runs.length}`
+  const failed = ph.failed ? ` · ${ph.failed} ${S.isFailed}` : ''
+  const right = textWidth(`${count}${failed}`, 11) * TEXT_ROOM
+  const nameW = Math.max(0, W - 4 - right - 16)
+  const name = fitBold(ph.name, 12, nameW)
+  const dotsX = 4 + textWidth(name, 12) * 1.08 + 8
+  const dotsRoom = W - 4 - right - 12 - dotsX
+  const sorted = STRIP_ORDER.flatMap(st => statuses.filter(t => t === st))
+  const dots =
+    sorted.length * (DOT + DOT_GAP) <= dotsRoom
+      ? sorted.map((st, i) => `<rect ${segmentOf(st, tc)} x="${r1(dotsX + i * (DOT + DOT_GAP))}" y="${17 - DOT / 2}" width="${DOT}" height="${DOT}" rx="1.5"/>`).join('')
+      : ''
+  const body =
+    `<text class="${tc}" x="4" y="21" font-size="12" font-weight="600">${xml(name)}</text>` +
+    dots +
+    `<text x="${W - 4}" y="21" text-anchor="end" font-size="11"><tspan class="s">${xml(count)}</tspan>${failed ? `<tspan class="er">${xml(failed)}</tspan>` : ''}</text>`
+  return remember(key, svg(W, PHASE_H, inkCss(paletteOf(lookId), body, GROUP_INK, ALL_TIERS), body))
 }
 
 export const railSvg = (height: number, end: number, tone: Tier, lookId: Look): string => {

@@ -288,7 +288,7 @@ export const register: Register = on => {
     await quietly(async () => {
       const at = await $.clock.now()
       const wasIdle = (await read($, crew)).running === 0
-      const group = e.workflow ? await joinWorkflow($, { runId: e.workflow.runId, callId: e.tool_use_id, name: '' }) : undefined
+      const group = e.workflow ? await joinWorkflow($, { runId: e.workflow.runId, callId: e.tool_use_id, name: '', phases: [] }) : undefined
       await update($, agents, list => addRun(list, e, started, at, group))
       if (isWorkerType(e.subagentType)) await update($, flow, workerFlow)
       await syncCrew($)

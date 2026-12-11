@@ -9,7 +9,7 @@ Claude Aura: a live agents panel for [Claude Code](https://claude.com/claude-cod
 | `/hud` | Opens the agents panel, for example after you closed it. |
 | `/look [auto\|claude\|chatgpt\|webstorm]` | Picks the colors of the agents panel and opens the panel to show them. Without an argument it shows the current choice. It recolors only the panel. |
 
-The agents panel opens by itself when subagents start working, and its close button hides it until the next batch of agents; `/hud` opens it again at any time. `/look` and `/hud` run at once, even while Claude is working, and never interrupt it. Click the **›** beside a subagent's title (in the terminal, the title itself) to open its history. Agents a workflow starts sit under the workflow's name; click the name, or a section header such as Finished, to fold or unfold it. **⊟ Compact** shrinks the panel to a single line of crabs and totals in the desktop app, and to the totals and a line of status marks in the terminal; **⊞ Expand** brings the list back.
+The agents panel opens by itself when subagents start working, and its close button hides it until the next batch of agents; `/hud` opens it again at any time. `/look` and `/hud` run at once, even while Claude is working, and never interrupt it. Click a subagent's row, the one marked **›** (in the terminal, its title), to open its history. Agents a workflow starts sit under the workflow's name, split by phase when its agents are labelled by phase (`check:…`, `verify:…`); click its header, or a section header such as Finished, to fold or unfold it. **⊟ Compact** shrinks the panel to a single line of crabs and totals in the desktop app, and to the totals and a line of status marks in the terminal; **⊞ Expand** brings the list back.
 
 ## Install
 

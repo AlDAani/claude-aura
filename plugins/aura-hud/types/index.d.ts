@@ -53,6 +53,7 @@ export type WorkflowRun = {
   name: string
   tone: number
   startedAt: number
+  phases?: string[]
 }
 
 export type Crew = {

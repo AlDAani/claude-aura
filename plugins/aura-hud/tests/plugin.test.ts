@@ -49,6 +49,9 @@ const drain = async <C, R>(stream: AsyncGenerator<C, R>): Promise<R> => {
   }
 }
 
+const foldKey = async (ui: { drawn: () => Promise<unknown> }): Promise<string> =>
+  JSON.stringify(await ui.drawn()).match(/"key":"(fold-[^"]+)"/)?.[1] ?? ''
+
 test('a worker launch opens the agents panel and lists the run', async ($, on) => {
   const opened: string[] = []
   mock.clock(on, { now: 1_000 })
@@ -269,8 +272,8 @@ test('agents a workflow starts sit under its name, apart from other agents', asy
   await spawn('a3', 'view:b', 2)
   for (const surface of SURFACES) {
     const ui = await $.ui.mount({ plugin: PLUGIN, surface, component: 'Pane', requestId: PANE, props: PANE_PROPS })
-    const fold = await ui.find({ type: 'Button', text: /figma-exports/ })
-    const group = JSON.stringify(await ui.find({ key: String(fold?.key).replace('fold-', 'wf-') }))
+    const fold = await foldKey(ui)
+    const group = JSON.stringify(await ui.find({ key: fold.replace('fold-', 'wf-') }))
     expect(group).toContain('view:a')
     expect(group).toContain('view:b')
     expect(group).not.toContain('Look around')
@@ -292,7 +295,7 @@ test('a finished workflow folds to its header, and its title opens and closes it
   await $.turn.complete({ ...TURN, agentId: 'a1', reason: 'answer' })
   for (const surface of SURFACES) {
     const ui = await $.ui.mount({ plugin: PLUGIN, surface, component: 'Pane', requestId: PANE, props: PANE_PROPS })
-    const fold = String((await ui.find({ type: 'Button', text: /review-changes/ }))?.key)
+    const fold = await foldKey(ui)
     expect(JSON.stringify(await ui.drawn())).not.toContain('review:bugs')
     await ui.press({ key: fold })
     expect(JSON.stringify(await ui.drawn())).toContain('review:bugs')
@@ -424,7 +427,13 @@ test('controls highlight on hover without underlines, and section headers carry 
     expect(JSON.stringify(await ui.find({ key: 'h-running' }))).toContain(surface === 'desktop' ? 'class=\\"th\\"' : '●')
     expect((await ui.find({ key: 'section-running' }))?.text).toContain('Running 1 ▾')
     if (surface === 'desktop') {
-      expect(JSON.stringify(await ui.find({ key: 'open-a1' }))).toContain('›')
+      const rowKey = JSON.stringify(await ui.drawn()).match(/"key":"(row-[^"]+)"/)?.[1] ?? ''
+      const row = await ui.find({ key: rowKey })
+      const cover = row?.children?.at(-1)
+      expect(JSON.stringify(row)).toContain('›')
+      expect(JSON.stringify(cover)).toMatch(/"position":"absolute","top":0,"left":0,"right":0,"bottom":0/)
+      expect(JSON.stringify(cover)).toContain('"key":"open-a1","label":"Map the code"')
+      expect(JSON.stringify(row)).not.toContain('backgroundColor')
     }
     await ui.press({ key: 'section-running' })
     expect((await ui.find({ key: 'section-running' }))?.text).toContain('Running 1 ▸')

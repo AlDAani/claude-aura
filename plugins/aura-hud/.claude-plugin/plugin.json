@@ -1,6 +1,6 @@
 {
   "name": "aura-hud",
-  "version": "1.9.0",
+  "version": "1.10.0",
   "description": "Agents panel for any subagents, opening when they start: running and finished subagents, grouped by the workflow that started them, with model, progress, context and cost. Palettes: Claude, ChatGPT Dark, WebStorm Islands Dark (/look).",
   "author": {
     "name": "AlDAani",

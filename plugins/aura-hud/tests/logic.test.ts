@@ -14,6 +14,8 @@ import {
   headerSvg,
   paneWidth,
   plannedSvg,
+  PHASE_H,
+  phaseHeadSvg,
   railOf,
   ROW_H,
   nextPaint,
@@ -35,7 +37,7 @@ import { contextPercentOf, costOf, ratesOf, windowOf } from '../hooks/lib/model'
 import { lookOfTheme, paletteCss, paletteOf } from '../hooks/lib/palette'
 import { addRun, costumeOf, crewOf, finishRun, newCostumeOf, tierOf } from '../hooks/lib/runs'
 import { plural } from '../hooks/lib/strings'
-import { groupsOf, isGroupOpen, noteWorkflow, readWorkflowCall, readWorkflowResult, sectionsOf, withOpen, workflowIdOf } from '../hooks/lib/workflows'
+import { groupsOf, isGroupOpen, linesOf, noteWorkflow, phaseNameOf, readWorkflowCall, readWorkflowResult, sectionsOf, shortTitleOf, withOpen, workflowIdOf } from '../hooks/lib/workflows'
 import type { Item } from '../hooks/lib/workflows'
 
 const run = (over: Partial<AgentRun>): AgentRun => ({
@@ -643,39 +645,41 @@ const keysOf = (items: readonly Item[]): string[] => items.map(it => (it.kind ==
 describe('workflows', () => {
   test('a Workflow call names its run from the script, a saved name or the script file', () => {
     const script = "export const meta = {\n  name: 'review-changes',\n  description: 'Review the diff',\n}\nawait agent('x')"
-    expect(readWorkflowCall({ tool_use_id: 'c1', script })).toEqual({ runId: '', callId: 'c1', name: 'review-changes' })
+    expect(readWorkflowCall({ tool_use_id: 'c1', script })).toEqual({ runId: '', callId: 'c1', name: 'review-changes', phases: [] })
     expect(readWorkflowCall({ tool_use_id: 'c2', name: 'deploy-check' }).name).toBe('deploy-check')
     expect(readWorkflowCall({ tool_use_id: 'c3', scriptPath: '/s/workflows/fix-flaky.js', resumeFromRunId: 'wf_9' })).toEqual({
       runId: 'wf_9',
       callId: 'c3',
       name: 'fix-flaky',
+      phases: [],
     })
     expect(readWorkflowResult({ result: { runId: 'wf_1', workflowName: 'review-changes' } }, 'c1')).toEqual({
       runId: 'wf_1',
       callId: 'c1',
       name: 'review-changes',
+      phases: [],
     })
-    expect(readWorkflowResult({ deny: 'no' }, 'c1')).toEqual({ runId: '', callId: 'c1', name: '' })
+    expect(readWorkflowResult({ deny: 'no' }, 'c1')).toEqual({ runId: '', callId: 'c1', name: '', phases: [] })
   })
 
   test('a call, its result, its agents and a resume land on one record; each run gets its own tone', () => {
-    let list = noteWorkflow([], { runId: '', callId: 'c1', name: 'review-changes' }, 1)
-    list = noteWorkflow(list, { runId: '', callId: 'c1', name: '' }, 2)
-    list = noteWorkflow(list, { runId: 'wf_1', callId: 'c1', name: 'review-changes' }, 3)
-    list = noteWorkflow(list, { runId: 'wf_1', callId: '', name: '' }, 4)
+    let list = noteWorkflow([], { runId: '', callId: 'c1', name: 'review-changes', phases: [] }, 1)
+    list = noteWorkflow(list, { runId: '', callId: 'c1', name: '', phases: [] }, 2)
+    list = noteWorkflow(list, { runId: 'wf_1', callId: 'c1', name: 'review-changes', phases: [] }, 3)
+    list = noteWorkflow(list, { runId: 'wf_1', callId: '', name: '', phases: [] }, 4)
     expect(list).toHaveLength(1)
     expect(list[0]).toMatchObject({ id: 'c1', runId: 'wf_1', name: 'review-changes', startedAt: 1 })
-    const resumed = noteWorkflow(list, { runId: 'wf_1', callId: 'c9', name: '' }, 5)
+    const resumed = noteWorkflow(list, { runId: 'wf_1', callId: 'c9', name: '', phases: [] }, 5)
     expect(resumed).toHaveLength(1)
-    expect(workflowIdOf(resumed, { runId: '', callId: 'c9', name: '' })).toBe('c1')
-    const two = noteWorkflow(resumed, { runId: 'wf_2', callId: 'c2', name: 'other' }, 6)
+    expect(workflowIdOf(resumed, { runId: '', callId: 'c9', name: '', phases: [] })).toBe('c1')
+    const two = noteWorkflow(resumed, { runId: 'wf_2', callId: 'c2', name: 'other', phases: [] }, 6)
     expect(two[1]?.tone).not.toBe(two[0]?.tone)
-    expect(noteWorkflow(two, { runId: 'wf_2', callId: 'c2', name: 'other' }, 7)).toBe(two)
-    expect(noteWorkflow([], { runId: '', callId: '', name: 'x' }, 1)).toEqual([])
+    expect(noteWorkflow(two, { runId: 'wf_2', callId: 'c2', name: 'other', phases: [] }, 7)).toBe(two)
+    expect(noteWorkflow([], { runId: '', callId: '', name: 'x', phases: [] }, 1)).toEqual([])
   })
 
   test('a running workflow keeps its finished agents with it, and a finished one moves to Finished', () => {
-    const records = noteWorkflow(noteWorkflow([], { runId: 'wf_a', callId: 'ca', name: 'figma-exports' }, 1), { runId: 'wf_b', callId: 'cb', name: 'reconcile' }, 2)
+    const records = noteWorkflow(noteWorkflow([], { runId: 'wf_a', callId: 'ca', name: 'figma-exports', phases: [] }, 1), { runId: 'wf_b', callId: 'cb', name: 'reconcile', phases: [] }, 2)
     const list = [
       run({ id: 'b1', agentId: 'b1', workflow: 'wf_b', status: 'done', startedAt: 10 }),
       run({ id: 'a1', agentId: 'a1', workflow: 'wf_a', status: 'done', startedAt: 20 }),
@@ -734,8 +738,55 @@ describe('workflows', () => {
     expect(groupBodySvg(200, only(groupsOf(crowd, []).get('w2')), 'claude')).toContain('clip-path')
   })
 
+  test('agents fall into the phases their labels name, in the order the script lists them', () => {
+    const script = "export const meta = {\n  name: 'drill',\n  phases: [{ title: 'Check', detail: 'x' }, { title: 'Verify' }],\n}\nphase('Check')"
+    const note = readWorkflowCall({ tool_use_id: 'c1', script })
+    expect(note.phases).toEqual(['Check', 'Verify'])
+    const records = noteWorkflow([], note, 1)
+    expect(noteWorkflow(records, { runId: 'wf_1', callId: 'c1', name: '', phases: [] }, 2)[0]?.phases).toEqual(['Check', 'Verify'])
+    const list = [
+      run({ id: 'v1', agentId: 'v1', workflow: 'c1', description: 'verify:(1a) Does it count', status: 'done' }),
+      run({ id: 'k1', agentId: 'k1', workflow: 'c1', description: 'check:browse' }),
+      run({ id: 'k2', agentId: 'k2', workflow: 'c1', description: 'check:learning', status: 'done' }),
+      run({ id: 'v2', agentId: 'v2', workflow: 'c1', description: 'verify:(2) Due in 10 min', status: 'failed' }),
+    ]
+    const g = only(groupsOf(list, records).get('c1'))
+    expect(g.phases.map(ph => [ph.name, ph.runs.length, ph.done, ph.failed, ph.running])).toEqual([
+      ['Check', 2, 1, 0, 1],
+      ['Verify', 2, 1, 1, 0],
+    ])
+    expect(linesOf(g).map(l => (l.kind === 'phase' ? `# ${l.phase.name}` : shortTitleOf(l.run, true)))).toEqual([
+      '# Check',
+      'browse',
+      'learning',
+      '# Verify',
+      '(2) Due in 10 min',
+      '(1a) Does it count',
+    ])
+    const head = groupBodySvg(340, g, 'claude')
+    expect([...head.matchAll(/translate\(([\d.]+) 0\)/g)].map(m => Number(m[1]))).toHaveLength(2)
+    const phaseHead = phaseHeadSvg(300, only(g.phases[1]), g.tone, 'claude')
+    expect(phaseHead).toContain('>Verify</text>')
+    expect(phaseHead).toContain('2/2')
+    expect(phaseHead).toContain('<tspan class="er"> · 1 failed</tspan>')
+  })
+
+  test('without a script, label prefixes still split the agents; one prefix or none keeps one list', () => {
+    const two = [run({ workflow: 'w', description: 'review:bugs' }), run({ id: 'b', agentId: 'b', workflow: 'w', description: 'fix:bugs' })]
+    expect(only(groupsOf(two, []).get('w')).phases.map(ph => ph.name)).toEqual(['Review', 'Fix'])
+    const one = [run({ workflow: 'w', description: 'review:bugs' }), run({ id: 'b', agentId: 'b', workflow: 'w', description: 'review:perf' })]
+    const g = only(groupsOf(one, []).get('w'))
+    expect(g.phases).toEqual([])
+    expect(linesOf(g).every(l => l.kind === 'run')).toBe(true)
+    expect(shortTitleOf(only(one[0]), false)).toBe('review:bugs')
+    expect(phaseNameOf('https://x', ['Https'])).toBe('')
+    expect(phaseNameOf('Plain description: with colon', [])).toBe('')
+    expect(phaseNameOf('rev:x', ['Review changes'])).toBe('Review changes')
+  })
+
   test('the rail runs down to the middle of the last agent', () => {
-    expect(railOf([run({ status: 'done' }), run({ id: 'b', agentId: 'b' })])).toEqual({ height: 2 * DONE_H, end: 1.5 * DONE_H - 1.5 })
+    expect(railOf([run({ status: 'done' }), run({ id: 'b', agentId: 'b' })].map(rowHeightOf))).toEqual({ height: 2 * DONE_H, end: 1.5 * DONE_H - 1.5 })
+    expect(railOf([PHASE_H, DONE_H])).toEqual({ height: PHASE_H + DONE_H, end: PHASE_H + DONE_H / 2 - 1.5 })
     expect(railOf([])).toEqual({ height: 0, end: 0 })
   })
 
