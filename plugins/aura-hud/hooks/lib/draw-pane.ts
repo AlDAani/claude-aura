@@ -2,11 +2,11 @@ import type { AgentRun, AgentStatus, Look, Tier } from '../../types'
 
 import { crab, crabCss, crabPhase, tierOfCostume } from './crab'
 import type { SectionKey } from './panel'
-import { fitBold, fitText, fmtCost, fmtTokens, fmtUsd, textWidth, xml } from './format'
-import { modelName } from './model'
+import { fitBold, fitText, fmtCost, fmtSpan, fmtTokens, fmtUsd, textWidth, xml } from './format'
+import { modelName, modelTone } from './model'
 import { inkCss, paletteOf, tierClass } from './palette'
 import type { InkClass } from './palette'
-import type { Costume, Planned, Totals } from './runs'
+import type { Costume, ModelShare, Planned, Totals } from './runs'
 import { costumeOf, ctxOf, kindOf, progressOf, showsSteps, tierOf } from './runs'
 import { S } from './strings'
 import type { Group, Phase } from './workflows'
@@ -14,11 +14,12 @@ import type { Group, Phase } from './workflows'
 const TEXT_CSS = "text{font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','Segoe UI',sans-serif;font-variant-numeric:tabular-nums}"
 
 const MAX_PANE_W = 2400
-export const ROW_H = 62
-export const DONE_H = 48
+export const ROW_H = 68
+export const DONE_H = 50
 export const CRAB_W = 42
-const BODY_TWO_H = 32
-const BODY_ONE_H = 18
+const BODY_TWO_H = 38
+const BODY_ONE_H = 20
+const BODY_TOP = 2
 const CRAB_TOP = 7
 const BAR_MAX = 120
 const BAR_SHARE = 0.3
@@ -35,6 +36,22 @@ const STRIP_GAP = 12
 const STRIP_MIN_ICONS = 4
 const SUMMARY_SEP = ' · '
 const STAT_GAP = 12
+const CHIP_H = 16
+const CHIP_TEXT_X = 16
+const CHIP_PAD = 8
+const CHIP_GAP = 7
+const CHIP_ROOM = 1.06
+const CHIP_TINT = '.16'
+const STEP_Y = 31
+const COST_COL = 47
+const CTX_COL = 52
+const ROW_METER = 36
+const ROW_METER_MIN_W = 340
+const SHARES_H = 44
+const SHARE_BAR_H = 6
+const SHARE_GAP = 14
+const SHARE_DOT = 12
+const SAME_TONE = ['1', '.62', '.38'] as const
 const LEAD_MIN = 48
 const TEXT_ROOM = 1.04
 export const GROUP_BODY_H = 30
@@ -57,8 +74,8 @@ const FAN_OUT =
   '<rect x="16.4" y="16.2" width="3.6" height="1.6"/><circle cx="21.5" cy="7" r="2.6"/><circle cx="21.5" cy="17" r="2.6"/>'
 
 const CRAB_SCALE = 1
-const VALUE_SIZE = 15
-const CELL_H = 48
+const VALUE_SIZE = 17
+const CELL_H = 54
 const CELL_PAD = 12
 const HEADER_GAP = 10
 const METER_MIN = 24
@@ -76,6 +93,7 @@ const GROUP_INK: readonly InkClass[] = ['s', 'm', 'k', 'er']
 const SECTION_INK: readonly InkClass[] = ['ok', 'id']
 
 export const SECTION_H = 22
+export const SECTION_ICON_W = CRAB_W - 4
 
 const SECTION_ICON: Readonly<Record<SectionKey, string>> = {
   running: '<circle class="th" cx="16" cy="11" r="7" opacity=".22"/><circle class="th" cx="16" cy="11" r="3.6"/>',
@@ -196,9 +214,53 @@ const columnsOf = (W: number, count: number): number => {
   return count <= fits ? count : Math.max(2, Math.min(fits, Math.ceil(count / 2)))
 }
 
-export const headerHeight = (W: number, title: string, total: number | null, context: number | null): number => {
+const hasShares = (shares: readonly ModelShare[]): boolean => shares.length > 1
+
+const sharesOfWidth = (W: number, top: number, shares: readonly ModelShare[]): string => {
+  const inner = W - CELL_PAD * 2
+  const sum = shares.reduce((n, sh) => n + sh.cost, 0)
+  const seen = new Map<Tier, number>()
+  const inks = shares.map(sh => {
+    const nth = seen.get(sh.tone) ?? 0
+    seen.set(sh.tone, nth + 1)
+    return `class="${tierClass(sh.tone)}" fill-opacity="${SAME_TONE[Math.min(nth, SAME_TONE.length - 1)]}"`
+  })
+  const room = inner - SEGMENT_GAP * (shares.length - 1)
+  const widths = shares.map(sh => Math.max(SEGMENT_MIN, (room * sh.cost) / sum))
+  const scale = room / widths.reduce((n, w) => n + w, 0)
+  let x = CELL_PAD
+  const bar = widths
+    .map((w, i) => {
+      const part = `<rect ${inks[i]} x="${r1(x)}" y="${top + 10}" width="${r1(w * scale)}" height="${SHARE_BAR_H}" rx="${r1(Math.min(SHARE_BAR_H, w * scale) / 2)}"/>`
+      x += w * scale + SEGMENT_GAP
+      return part
+    })
+    .join('')
+  const costs = shares.map(sh => `≈${fmtCost(sh.cost)}`)
+  const wide = shares.map((sh, i) => SHARE_DOT + textWidth(`${sh.name} ${costs[i]}`, 11) * CHIP_ROOM)
+  const moreText = (n: number): string => (n ? `+${n}` : '')
+  const spanOf = (n: number): number =>
+    wide.slice(0, n).reduce((w, one) => w + one + SHARE_GAP, -SHARE_GAP) + (n < shares.length ? SHARE_GAP + textWidth(moreText(shares.length - n), 11) * CHIP_ROOM : 0)
+  let fit = shares.length
+  while (fit > 0 && spanOf(fit) > inner) fit -= 1
+  let at = CELL_PAD
+  const legend = shares
+    .slice(0, fit)
+    .map((sh, i) => {
+      const part =
+        `<circle ${inks[i]} cx="${r1(at + 3.5)}" cy="${top + 29}" r="3.5"/>` +
+        `<text x="${r1(at + SHARE_DOT)}" y="${top + 33}" font-size="11"><tspan class="s">${xml(sh.name)}</tspan><tspan class="t" font-weight="500"> ${xml(costs[i] ?? '')}</tspan></text>`
+      at += (wide[i] ?? 0) + SHARE_GAP
+      return part
+    })
+    .join('')
+  const more = fit > 0 && fit < shares.length ? `<text class="s" x="${r1(at)}" y="${top + 33}" font-size="11">${moreText(shares.length - fit)}</text>` : ''
+  return `<line class="ln" x1="${CELL_PAD}" y1="${top}" x2="${W - CELL_PAD}" y2="${top}"/>` + bar + legend + more
+}
+
+export const headerHeight = (W: number, title: string, total: number | null, context: number | null, shares: readonly ModelShare[] = []): number => {
   const count = 2 + (total === null ? 0 : 1) + (context === null ? 0 : 1)
-  return (title ? 28 : 0) + Math.ceil(count / columnsOf(W, count)) * CELL_H + HEADER_GAP
+  return (title ? 28 : 0) + Math.ceil(count / columnsOf(W, count)) * CELL_H + (hasShares(shares) ? SHARES_H : 0) + HEADER_GAP
 }
 
 const valueSize = (value: string, maxW: number): number =>
@@ -241,7 +303,15 @@ export const stripLayout = (W: number, toggle: string, count: number, t: Totals,
   return { summary: pick, fit: fitWith(pick) }
 }
 
-export const headerSvg = (W: number, title: string, t: Totals, total: number | null, context: number | null, lookId: Look): string => {
+export const headerSvg = (
+  W: number,
+  title: string,
+  t: Totals,
+  total: number | null,
+  context: number | null,
+  lookId: Look,
+  shares: readonly ModelShare[] = [],
+): string => {
   const tiles = tilesOf(t, total, context)
   const cols = columnsOf(W, tiles.length)
   const rows = Math.ceil(tiles.length / cols)
@@ -249,7 +319,7 @@ export const headerSvg = (W: number, title: string, t: Totals, total: number | n
   const top = title ? 28 : 0
   const hot = context !== null && context >= HOT_CONTEXT
   const card =
-    `<rect class="tile ln" x=".5" y="${top + 0.5}" width="${W - 1}" height="${rows * CELL_H - 1}" rx="10"/>` +
+    `<rect class="tile ln" x=".5" y="${top + 0.5}" width="${W - 1}" height="${rows * CELL_H + (hasShares(shares) ? SHARES_H : 0) - 1}" rx="12"/>` +
     Array.from({ length: rows - 1 }, (_, r) => `<line class="ln" x1="${CELL_PAD}" y1="${top + (r + 1) * CELL_H}" x2="${W - CELL_PAD}" y2="${top + (r + 1) * CELL_H}"/>`).join('')
   const cell = ([name, value]: readonly [string, string], i: number): string => {
     const x = r1((i % cols) * cw)
@@ -261,22 +331,22 @@ export const headerSvg = (W: number, title: string, t: Totals, total: number | n
     const meterX = r1(x + cw - CELL_PAD - meterW)
     const meter =
       isContext && textWidth(value, size) * TEXT_ROOM + 10 + meterW <= room && meterW >= METER_MIN
-        ? `<rect class="k" x="${meterX}" y="${y + 30}" width="${meterW}" height="4" rx="2"/>` +
-          `<rect class="${hot ? 'er' : tierClass('heavy')}" x="${meterX}" y="${y + 30}" width="${r1(Math.max(4, (meterW * Math.min(100, context ?? 0)) / 100))}" height="4" rx="2"/>`
+        ? `<rect class="k" x="${meterX}" y="${y + 34}" width="${meterW}" height="4" rx="2"/>` +
+          `<rect class="${hot ? 'er' : tierClass('heavy')}" x="${meterX}" y="${y + 34}" width="${r1(Math.max(4, (meterW * Math.min(100, context ?? 0)) / 100))}" height="4" rx="2"/>`
         : ''
     const divider = i % cols ? `<line class="ln" x1="${x}" y1="${y + 12}" x2="${x}" y2="${y + CELL_H - 12}"/>` : ''
     return (
       divider +
-      `<text class="s" x="${x + CELL_PAD}" y="${y + 19}" font-size="11">${xml(fitText(name, 11, room))}</text>` +
-      `<text class="${isContext && hot ? 'er' : 't'}" x="${x + CELL_PAD}" y="${y + 37}" font-size="${size}" font-weight="600">${xml(value)}</text>` +
+      `<text class="s" x="${x + CELL_PAD}" y="${y + 20}" font-size="11">${xml(fitText(name, 11, room))}</text>` +
+      `<text class="${isContext && hot ? 'er' : 't'}" x="${x + CELL_PAD}" y="${y + 41}" font-size="${size}" font-weight="600">${xml(value)}</text>` +
       meter
     )
   }
   const head = title
     ? `<text class="t" x="0" y="15" font-size="14" font-weight="600">${xml(fitBold(title, 14, W))}</text>`
     : ''
-  const body = head + card + tiles.map(cell).join('')
-  return svg(W, headerHeight(W, title, total, context), inkCss(paletteOf(lookId), body, HEADER_INK, ['heavy']), body)
+  const body = head + card + tiles.map(cell).join('') + (hasShares(shares) ? sharesOfWidth(W, top + rows * CELL_H, shares) : '')
+  return svg(W, headerHeight(W, title, total, context, shares), inkCss(paletteOf(lookId), body, HEADER_INK, ALL_TIERS), body)
 }
 
 const hasBar = (a: AgentRun): boolean => a.status === 'running' && progressOf(a) !== null
@@ -293,9 +363,48 @@ const liveCss = (at: number): string =>
   `.live{animation:p ${PULSE_MS / 1000}s ease-in-out infinite;animation-delay:-${phaseOf(at, PULSE_MS)}s}@keyframes p{50%{opacity:.3}}` +
   '@media (prefers-reduced-motion: reduce){.live{animation:none}}'
 
+const chipOf = (name: string, tone: Tier): { width: number; body: string } => {
+  const width = r1(CHIP_TEXT_X + textWidth(name, 11) * CHIP_ROOM + CHIP_PAD)
+  const tc = tierClass(tone)
+  return {
+    width,
+    body:
+      `<rect class="${tc}" width="${width}" height="${CHIP_H}" rx="${CHIP_H / 2}" fill-opacity="${CHIP_TINT}"/>` +
+      `<circle class="${tc}" cx="9" cy="${CHIP_H / 2}" r="3"/>` +
+      `<text class="t" x="${CHIP_TEXT_X}" y="12" font-size="11" font-weight="500">${xml(name)}</text>`,
+  }
+}
+
+const statsOf = (textW: number, a: AgentRun): { width: number; body: string }[] => {
+  const cost = `≈${fmtCost(a.costUsd)}`
+  const ctx = ctxOf(a)
+  const ctxText = `${S.ctx} ${ctx}%`
+  const isHot = ctx >= HOT_CONTEXT
+  const costW = textWidth(cost, 11) * TEXT_ROOM
+  const costBody = `<text class="s" x="${textW}" y="12" text-anchor="end" font-size="11" font-weight="500">${xml(cost)}</text>`
+  const isWide = textW >= ROW_METER_MIN_W
+  const costCol = isWide ? Math.max(COST_COL, costW) : costW
+  const ctxX = r1(textW - costCol - STAT_GAP)
+  const ctxW = textWidth(ctxText, 11) * TEXT_ROOM
+  const ctxCol = isWide ? Math.max(CTX_COL, ctxW) : ctxW
+  const ctxBody = `<text class="${isHot ? 'er' : 'm'}" x="${ctxX}" y="12" text-anchor="end" font-size="11">${xml(ctxText)}</text>`
+  const meterX = r1(ctxX - ctxCol - 8 - ROW_METER)
+  const meterBody =
+    `<rect class="k" x="${meterX}" y="6" width="${ROW_METER}" height="4" rx="2"/>` +
+    (ctx > 0 ? `<rect class="${isHot ? 'er' : tierClass(modelTone(a.model))}" x="${meterX}" y="6" width="${r1(Math.max(4, (ROW_METER * ctx) / 100))}" height="4" rx="2"/>` : '')
+  const both = costCol + STAT_GAP + ctxCol
+  return [
+    ...(isWide ? [{ width: both + 8 + ROW_METER, body: meterBody + ctxBody + costBody }] : []),
+    { width: both, body: ctxBody + costBody },
+    { width: costW, body: costBody },
+    { width: 0, body: '' },
+  ]
+}
+
 const detailsOf = (textW: number, a: AgentRun, tier: Tier, accent: Tier): string => {
-  const tc = tierClass(tier)
-  const meta = [modelName(a.model), a.effort ?? '', a.round > 1 ? `${S.round} ${a.round}` : ''].filter(Boolean)
+  const tc = liveClass(tier)
+  const took = a.status !== 'running' && a.endedAt ? fmtSpan(a.endedAt - a.startedAt) : ''
+  const meta = [a.effort ?? '', a.round > 1 ? `${S.round} ${a.round}` : '', took].filter(Boolean)
   const progress = a.status === 'running' ? progressOf(a) : null
   const steps = showsSteps(a) ? `${a.stepDone ?? 0}/${a.stepTotal}${a.stepNote ? ' · ' + a.stepNote : ''}` : ''
   const barW = progress === null ? 0 : Math.round(Math.min(BAR_MAX, textW * BAR_SHARE))
@@ -304,29 +413,38 @@ const detailsOf = (textW: number, a: AgentRun, tier: Tier, accent: Tier): string
   const bar =
     progress === null
       ? ''
-      : `<rect class="k" x="${barX}" y="21" width="${barW}" height="4" rx="2"/>` +
-        `<rect class="${tierClass(accent)}" x="${barX}" y="21" width="${Math.max(2, Math.round(barW * progress))}" height="4" rx="2"/>`
+      : `<rect class="k" x="${barX}" y="${STEP_Y - 5}" width="${barW}" height="4" rx="2"/>` +
+        `<rect class="${tierClass(accent)}" x="${barX}" y="${STEP_Y - 5}" width="${Math.max(2, Math.round(barW * progress))}" height="4" rx="2"/>`
   const kind = kindOf(a)
-  const failed = a.status === 'failed' ? ` · ${S.failed}` : ''
-  const roomBeside = (right: string): number => textW - textWidth(failed, 11) - (right ? textWidth(right, 11) * TEXT_ROOM + STAT_GAP : 0)
-  const stats = [`${S.ctx} ${ctxOf(a)}% · ≈${fmtCost(a.costUsd)}`, `≈${fmtCost(a.costUsd)}`].find(s => roomBeside(s) >= LEAD_MIN) ?? ''
-  const room = Math.max(0, roomBeside(stats)) / TEXT_ROOM
-  const kindText = kind ? fitText(kind, 11, room) : ''
+  const failed = a.status === 'failed' ? S.failed : ''
+  const chip = a.model ? chipOf(modelName(a.model), modelTone(a.model)) : { width: 0, body: '' }
+  const failedW = failed ? textWidth(` · ${failed}`, 11) * TEXT_ROOM : 0
+  const need = chip.width + (chip.width ? CHIP_GAP : 0) + failedW
+  const roomBy = (stats: { width: number }): number => textW - stats.width - (stats.width ? STAT_GAP : 0)
+  const options = statsOf(textW, a)
+  const stats = options.find(o => roomBy(o) >= Math.max(LEAD_MIN, need)) ?? options.at(-1) ?? { width: 0, body: '' }
+  const hasChip = chip.width > 0 && need <= roomBy(stats)
+  const x = hasChip ? chip.width + CHIP_GAP : 0
+  const room = Math.max(0, roomBy(stats) - x - failedW) / TEXT_ROOM
+  const kindText = kind && room >= LEAD_MIN / 2 ? fitText(kind, 11, room) : ''
   const metaW = room - (kindText ? textWidth(`${kindText} · `, 11) : 0)
-  const metaText = metaW >= LEAD_MIN / 2 ? fitText(meta.join(' · '), 11, metaW) : ''
-  const lead = [kindText ? `<tspan class="${tc}">${xml(kindText)}</tspan>` : '', metaText ? `<tspan class="s">${kindText ? ' · ' : ''}${xml(metaText)}</tspan>` : '']
+  const metaText = meta.map((_, i) => meta.slice(0, meta.length - i).join(' · ')).find(text => textWidth(text, 11) <= metaW) ?? ''
+  const words = [
+    kindText ? `<tspan class="${tc}">${xml(kindText)}</tspan>` : '',
+    metaText ? `<tspan class="s">${kindText ? ' · ' : ''}${xml(metaText)}</tspan>` : '',
+    failed ? `<tspan class="er">${kindText || metaText ? ' · ' : ''}${failed}</tspan>` : '',
+  ].join('')
   return (
-    `<text x="0" y="12" font-size="11">${lead.join('')}` +
-    (failed ? `<tspan class="er">${kindText || metaText ? failed : S.failed}</tspan>` : '') +
-    `</text>` +
-    (stats ? `<text class="m" x="${textW}" y="12" text-anchor="end" font-size="11">${xml(stats)}</text>` : '') +
-    (steps && stepsW > 30 ? `<text class="s" x="0" y="26" font-size="11">${xml(fitText(steps, 11, stepsW))}</text>` : '') +
+    (hasChip ? chip.body : '') +
+    (words ? `<text x="${r1(x)}" y="12" font-size="11">${words}</text>` : '') +
+    stats.body +
+    (steps && stepsW > 30 ? `<text class="s" x="0" y="${STEP_Y}" font-size="11">${xml(fitText(steps, 11, stepsW))}</text>` : '') +
     bar
   )
 }
 
 const runKey = (kind: string, W: number, a: AgentRun, lookId: Look): string =>
-  [kind, lookId, W, a.id, a.status, a.type, a.description, a.model, a.costume, a.effort, a.round, a.stepDone, a.stepTotal, a.stepNote]
+  [kind, lookId, W, a.id, a.status, a.type, a.description, a.model, a.costume, a.effort, a.round, a.stepDone, a.stepTotal, a.stepNote, a.endedAt]
     .concat([ctxOf(a), fmtCost(a.costUsd), progressOf(a) ?? '', kindOf(a)])
     .join(SEP)
 
@@ -350,7 +468,7 @@ export const rowDetailsSvg = (W: number, a: AgentRun, lookId: Look): string => {
   const key = runKey('details', W, a, lookId)
   const hit = cache.get(key)
   if (hit !== undefined) return hit
-  const body = detailsOf(W - 4, a, tierOf(a.type), accentOfRun(a))
+  const body = `<g transform="translate(0 ${BODY_TOP})">${detailsOf(W - 4, a, tierOf(a.type), accentOfRun(a))}</g>`
   return remember(key, svg(W, bodyHeightOf(a), inkCss(paletteOf(lookId), body, ROW_INK, ALL_TIERS), body))
 }
 
@@ -437,7 +555,7 @@ export const sectionIconSvg = (key: SectionKey, lookId: Look): string => {
   const hit = cache.get(cacheKey)
   if (hit !== undefined) return hit
   const body = SECTION_ICON[key]
-  return remember(cacheKey, svg(CRAB_W, SECTION_H, inkCss(paletteOf(lookId), body, SECTION_INK, ALL_TIERS), body))
+  return remember(cacheKey, svg(SECTION_ICON_W, SECTION_H, inkCss(paletteOf(lookId), body, SECTION_INK, ALL_TIERS), body))
 }
 
 export const groupIconSvg = (tone: Tier, hasRail: boolean, lookId: Look): string => {

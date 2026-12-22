@@ -27,6 +27,7 @@ import {
   rowDetailsSvg,
   rowHeightOf,
   SECTION_H,
+  SECTION_ICON_W,
   sectionIconSvg,
   STRIP_CELL_W,
   stripCrabSvg,
@@ -34,12 +35,12 @@ import {
   stripLayout,
   TIER_EFFORT,
 } from '../lib/draw-pane'
-import { fitText, fmtCost, fmtTokens, fmtUsd, textBar } from '../lib/format'
+import { fitText, fmtCost, fmtSpan, fmtTokens, fmtUsd, textBar } from '../lib/format'
 import { modelName } from '../lib/model'
 import { isFolded } from '../lib/panel'
 import type { SectionKey } from '../lib/panel'
 import { paletteOf, tierHex } from '../lib/palette'
-import { ctxOf, kindOf, plannedOf, progressOf, showsSteps, tierOf, totalsOf } from '../lib/runs'
+import { ctxOf, kindOf, plannedOf, progressOf, sharesOf, showsSteps, tierOf, totalsOf } from '../lib/runs'
 import { plural, S } from '../lib/strings'
 import { failedPart, groupParts, groupsOf, isGroupOpen, linesOf, noteOf, sectionsOf, shortTitleOf } from '../lib/workflows'
 import type { Group, GroupLine, Item, SectionNote } from '../lib/workflows'
@@ -65,10 +66,12 @@ export const stateWord = (status: AgentStatus): string =>
 
 export const modelLine = (a: AgentRun): string => (a.effort ? `${modelName(a.model)} · ${a.effort}` : modelName(a.model))
 
+export const tookOf = (a: AgentRun): string => (a.status !== 'running' && a.endedAt ? fmtSpan(a.endedAt - a.startedAt) : '')
+
 export const rowAlt = (a: AgentRun): string => {
   const kind = kindOf(a)
   const title = a.description || a.type
-  const parts = [kind ? `${title}: ${kind}` : title, modelLine(a), stateWord(a.status)]
+  const parts = [kind ? `${title}: ${kind}` : title, modelLine(a), tookOf(a) ? `${stateWord(a.status)} in ${tookOf(a)}` : stateWord(a.status)]
   if (showsSteps(a)) parts.push(`step ${a.stepDone ?? 0} of ${a.stepTotal}${a.stepNote ? `, ${a.stepNote}` : ''}`)
   parts.push(`${S.ctx} ${ctxOf(a)}%`, `≈${fmtCost(a.costUsd)}`)
   return parts.join(', ')
@@ -112,6 +115,8 @@ export const paneTree = (ui: Elements[RenderSurface], v: PaneView, act: PaneActi
   const hidden = sections.finished.length - finished.length
   const planned = plannedOf(f, list)
   const t = totalsOf(list)
+  const shares = sharesOf(list)
+  const byModel = shares.length > 1 ? shares : []
   const title = f && !f.isFinished ? f.title : ''
   const isEmpty = list.length === 0 && planned.length === 0
   const sessionText = [v.total === null ? '' : `${S.sessionWord} ≈${fmtUsd(v.total)}`, v.context === null ? '' : `${S.contextWord} ${v.context}%`]
@@ -119,6 +124,7 @@ export const paneTree = (ui: Elements[RenderSurface], v: PaneView, act: PaneActi
     .join(' · ')
   const summary = [`≈${fmtUsd(t.cost)}`, `${fmtTokens(t.tokens)} ${plural(t.tokens, 'token', 'tokens')}`, sessionText]
     .filter(Boolean)
+    .concat(byModel.map(sh => `${sh.name} ≈${fmtCost(sh.cost)}`))
     .join(', ')
 
   const firstKey = isEmpty ? 'empty' : sections.running.length ? 'running' : sections.finished.length ? 'finished' : 'planned'
@@ -350,13 +356,13 @@ export const paneTree = (ui: Elements[RenderSurface], v: PaneView, act: PaneActi
           {viewToggle}
         </Box>
         <Svg
-          source={headerSvg(W, '', t, v.total, v.context, lookId)}
+          source={headerSvg(W, '', t, v.total, v.context, lookId, shares)}
           alt={title ? `${title}: ${summary}` : summary}
           width={W}
-          height={headerHeight(W, '', v.total, v.context)}
+          height={headerHeight(W, '', v.total, v.context, shares)}
         />
         {body(itemOf, plannedOne, {
-          iconOf: key => <Svg source={sectionIconSvg(key, lookId)} alt={key} width={CRAB_W} height={SECTION_H} />,
+          iconOf: key => <Svg source={sectionIconSvg(key, lookId)} alt={key} width={SECTION_ICON_W} height={SECTION_H} />,
         })}
       </Box>
     )
@@ -383,6 +389,7 @@ export const paneTree = (ui: Elements[RenderSurface], v: PaneView, act: PaneActi
           {'  '}
           {kind ? `${kind} · ` : ''}
           {modelLine(a)}
+          {tookOf(a) ? ` · ${tookOf(a)}` : ''}
           {a.round > 1 ? ` · ${S.round} ${a.round}` : ''}
           {a.status === 'failed' ? <Text color="error"> · {S.failed}</Text> : null}
         </Text>
@@ -477,6 +484,17 @@ export const paneTree = (ui: Elements[RenderSurface], v: PaneView, act: PaneActi
         ≈{fmtUsd(t.cost)} · {fmtTokens(t.tokens)} {plural(t.tokens, 'token', 'tokens')}
         {sessionText && ` · ${sessionText}`}
       </Text>
+      {byModel.length > 0 && !p.isCompact ? (
+        <Text wrap="truncate-end">
+          {byModel.map((sh, n) => (
+            <Text key={`m${n}`}>
+              {n ? '  ' : ''}
+              <Text color={tierHex(palette, sh.tone)}>●</Text>
+              <Text dimColor>{` ${sh.name} ≈${fmtCost(sh.cost)}`}</Text>
+            </Text>
+          ))}
+        </Text>
+      ) : null}
       {p.isCompact ? (
         <Text wrap="truncate-end">
           {[...running, ...finishedRuns].map(a => (

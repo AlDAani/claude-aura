@@ -29,13 +29,13 @@ import {
 } from '../hooks/lib/draw-pane'
 import { crabPhase, LOOP_MS } from '../hooks/lib/crab'
 import { blank, label, merge, readProgress, readStep } from '../hooks/lib/flow'
-import { fitBold, fitText, fmtCost, textWidth } from '../hooks/lib/format'
+import { fitBold, fitText, fmtCost, fmtSpan, textWidth } from '../hooks/lib/format'
 import { toolsHeight, toolsSvg } from '../hooks/lib/draw-history'
 import { historyOf, toolName } from '../hooks/lib/history'
 import type { ToolItem } from '../hooks/lib/history'
 import { compactWindowsOf, contextPercentOf, costOf, modelName, modelTone, ratesOf, windowOf } from '../hooks/lib/model'
 import { lookOfTheme, paletteCss, paletteOf } from '../hooks/lib/palette'
-import { addRun, applyStep, costumeOf, crewOf, finishRun, newCostumeOf, tierOf } from '../hooks/lib/runs'
+import { addRun, applyStep, costumeOf, crewOf, finishRun, newCostumeOf, sharesOf, tierOf, totalsOf } from '../hooks/lib/runs'
 import { plural } from '../hooks/lib/strings'
 import { groupsOf, isGroupOpen, linesOf, noteWorkflow, phaseNameOf, readWorkflowCall, readWorkflowResult, sectionsOf, shortTitleOf, withOpen, workflowIdOf } from '../hooks/lib/workflows'
 import type { Item } from '../hooks/lib/workflows'
@@ -269,7 +269,7 @@ describe('drawing', () => {
 
   test('each drawing carries only the colour rules it uses', () => {
     const finished = rowDetailsSvg(500, run({ status: 'done', endedAt: 5_000 }), 'claude')
-    expect(finished).not.toContain('.k{')
+    expect(finished).not.toContain('.go{')
     expect(finished).not.toContain('.no{')
     expect(finished).not.toContain('.er{')
     expect(finished).not.toContain('.live')
@@ -321,7 +321,7 @@ describe('drawing', () => {
       expect(svg).toContain(`height="${headerHeight(W, 'Aura flow', 12_345.67, null)}"`)
     }
     expect(headerHeight(240, 'Aura flow', 1, null)).toBeGreaterThan(headerHeight(600, 'Aura flow', 1, null))
-    expect(headerHeight(600, 'Aura flow', null, null)).toBe(86)
+    expect(headerHeight(600, 'Aura flow', null, null)).toBe(92)
   })
 
   test('the compact strip carries the session total and leaves room for it', () => {
@@ -361,16 +361,16 @@ describe('drawing', () => {
 
   test('a bar shows real progress only', () => {
     const stepped = rowDetailsSvg(558, run({ stepDone: 2, stepTotal: 5 }), 'claude')
-    expect(stepped).toMatch(/<rect class="tc" x="[\d.]+" y="21" width="/)
+    expect(stepped).toMatch(/<rect class="tc" x="[\d.]+" y="26" width="/)
     expect(rowHeightOf(run({ stepDone: 2, stepTotal: 5 }))).toBe(ROW_H)
     const working = rowDetailsSvg(558, run({ type: 'general-purpose' }), 'claude')
-    expect(working).not.toContain('class="k"')
+    expect(working).not.toContain('y="26"')
     expect(working).not.toContain('@keyframes sl')
     expect(working).toContain(`height="${bodyHeightOf(run({ type: 'general-purpose' }))}"`)
     for (const status of ['done', 'failed'] as const) {
       const ended = run({ status, endedAt: 5_000, stepDone: 4, stepTotal: 6 })
       const over = rowDetailsSvg(558, ended, 'claude')
-      expect(over).not.toContain('class="k"')
+      expect(over).not.toContain('y="26"')
       expect(over).toContain(`height="${bodyHeightOf(ended)}"`)
       expect(rowHeightOf(run({ status }))).toBe(DONE_H)
     }
@@ -454,11 +454,16 @@ describe('drawing', () => {
         run({ type: 'исследование-рынка', status: 'failed', endedAt: 5_000, costUsd: 3.5 }),
       ]) {
         const out = rowDetailsSvg(W - CRAB_W, a, 'claude')
-        const texts = [...out.matchAll(/<text[^>]*y="12"[^>]*>(.*?)<\/text>/g)].map(m => plain(m[1] ?? ''))
-        const left = texts[0] ?? ''
-        const right = texts[1] ?? ''
-        if (a.status === 'failed') expect(left).toContain('failed')
-        expect(textWidth(left, 11) + (right ? textWidth(right, 11) + 8 : 0)).toBeLessThanOrEqual(W - CRAB_W - 4)
+        const spans = [...out.matchAll(/<text([^>]*y="12"[^>]*)>(.*?)<\/text>/g)].map(m => {
+          const text = plain(m[2] ?? '')
+          const x = Number(/ x="([\d.]+)"/.exec(m[1] ?? '')?.[1])
+          const w = textWidth(text, 11)
+          return m[1]?.includes('text-anchor="end"') ? { text, from: x - w, to: x } : { text, from: x, to: x + w }
+        })
+        if (a.status === 'failed') expect(spans.map(s => s.text).join(' ')).toContain('failed')
+        spans.sort((p, q) => p.from - q.from)
+        for (const [i, s] of spans.entries()) expect(s.from).toBeGreaterThanOrEqual(i ? (spans[i - 1]?.to ?? 0) + 4 : 0)
+        expect(spans.at(-1)?.to ?? 0).toBeLessThanOrEqual(W - CRAB_W - 4)
       }
     }
     expect(rowDetailsSvg(558, run({ type: 'Explore', costUsd: 2.5 }), 'claude')).toContain('ctx ')
@@ -483,13 +488,60 @@ describe('drawing', () => {
 
   test('a running agent of any type shows a live dot, a failed one says so in red', () => {
     expect(rowCrabSvg(run({ id: 'dot', type: 'general-purpose' }), 'claude', 0)).toContain('<circle class="live ')
-    expect(rowDetailsSvg(558, run({ status: 'failed', endedAt: 5_000 }), 'claude')).toContain('<tspan class="er"> · failed</tspan>')
+    expect(rowDetailsSvg(558, run({ status: 'failed', endedAt: 5_000 }), 'claude')).toMatch(/<tspan class="er">( · )?failed<\/tspan>/)
+  })
+
+  test('a finished row says how long the agent took, a running one does not', () => {
+    const span = { startedAt: 1_000, effort: 'high' }
+    expect(rowDetailsSvg(558, run({ ...span, status: 'done', endedAt: 181_000 }), 'claude')).toContain('high · 3m<')
+    expect(rowDetailsSvg(558, run(span), 'claude')).toContain('high<')
+    expect([400, 42_000, 180_000, 3_600_000, 4_020_000].map(fmtSpan)).toEqual(['1s', '42s', '3m', '1h', '1h 7m'])
+  })
+
+  test('the header splits the cost by model once more than one model has spent', () => {
+    const list = [
+      run({ id: 'a', model: 'claude-opus-5-6', costUsd: 2 }),
+      run({ id: 'b', model: 'claude-opus-5-6', costUsd: 1 }),
+      run({ id: 'c', model: 'claude-sonnet-5-6', costUsd: 0.5 }),
+      run({ id: 'd', model: 'claude-haiku-5-5', costUsd: 0 }),
+    ]
+    const shares = sharesOf(list)
+    expect(shares).toEqual([
+      { name: 'Opus 5.6', tone: 'heavy', cost: 3 },
+      { name: 'Sonnet 5.6', tone: 'medium', cost: 0.5 },
+    ])
+    const plain = headerSvg(600, '', totalsOf(list), 5, 20, 'claude', shares.slice(0, 1))
+    expect(plain).not.toContain('Opus 5.6')
+    const split = headerSvg(600, '', totalsOf(list), 5, 20, 'claude', shares)
+    expect(split).toContain('Opus 5.6')
+    expect(split).toContain('≈$0.50')
+    expect(split).toContain(`height="${headerHeight(600, '', 5, 20, shares)}"`)
+    const narrow = headerSvg(240, '', totalsOf(list), 5, 20, 'claude', [...shares, { name: 'Fable 5.2', tone: 'fable', cost: 0.4 }])
+    expect(narrow).toContain('>+')
+  })
+
+  test('small text keeps a readable contrast in every palette', () => {
+    const light = (hex: string): number => {
+      const [r = 0, g = 0, b = 0] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255).map(c => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4))
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b
+    }
+    const contrast = (a: string, b: string): number => {
+      const [hi = 0, lo = 0] = [light(a), light(b)].sort((x, y) => y - x)
+      return (hi + 0.05) / (lo + 0.05)
+    }
+    for (const id of ['claude', 'chatgpt', 'webstorm'] as const) {
+      const p = paletteOf(id)
+      for (const ink of [p.light.sub, p.light.muted]) expect(contrast(ink, '#ffffff')).toBeGreaterThanOrEqual(4.5)
+      for (const ink of [p.dark.sub, p.dark.muted]) expect(contrast(ink, '#1e1f22')).toBeGreaterThanOrEqual(4.5)
+    }
   })
 
   test('row text uses one separator and no duplicate context figure', () => {
     const row = rowDetailsSvg(558, run({ effort: 'high', contextTokens: 120_000 }), 'claude')
-    expect(row).toContain('<tspan class="s"> · Opus 5.5 · high</tspan>')
-    expect(row).toContain('ctx 12% · ≈$0.42<')
+    expect(row).toContain('>Opus 5.5</text>')
+    expect(row).toContain('<tspan class="s"> · high</tspan>')
+    expect(row).toContain('>ctx 12%</text>')
+    expect(row).toContain('>≈$0.42</text>')
     expect(row).not.toContain('120k')
   })
 

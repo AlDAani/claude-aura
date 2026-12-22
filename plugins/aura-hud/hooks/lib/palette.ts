@@ -30,7 +30,7 @@ const CLAUDE: Palette = {
   light: {
     text: '#1f1f1f',
     sub: '#6b6b68',
-    muted: '#9a9a96',
+    muted: '#73736f',
     track: '#ecebe8',
     line: '#e4e4e1',
     tile: '#f4f3f0',
@@ -42,7 +42,7 @@ const CLAUDE: Palette = {
   dark: {
     text: '#ececec',
     sub: '#a8a8a4',
-    muted: '#7d7d79',
+    muted: '#8c8c87',
     track: '#2c2c2b',
     line: '#333331',
     tile: '#262625',
@@ -59,7 +59,7 @@ const CHATGPT: Palette = {
   light: {
     text: '#0d0d0d',
     sub: '#5d5d5d',
-    muted: '#8f8f8f',
+    muted: '#737373',
     track: '#e3e3e3',
     line: '#ececec',
     tile: '#f9f9f9',
@@ -102,7 +102,7 @@ const WEBSTORM: Palette = {
   light: {
     text: '#1e1f22',
     sub: '#6c707e',
-    muted: '#8c8f9a',
+    muted: '#71747f',
     track: '#ebecf0',
     line: '#dfe1e5',
     tile: '#f7f8fa',
@@ -120,8 +120,8 @@ const WEBSTORM: Palette = {
   },
   dark: {
     text: '#d1d3d9',
-    sub: '#8c8f97',
-    muted: '#73767c',
+    sub: '#9fa2aa',
+    muted: '#868a92',
     track: '#26282c',
     line: '#33353b',
     tile: '#26282c',

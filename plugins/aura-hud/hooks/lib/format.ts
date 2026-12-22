@@ -9,6 +9,13 @@ export const fmtCost = (usd: number): string => `$${Number(usd.toFixed(2)) < 100
 
 export const fmtUsd = (usd: number): string => `$${usd.toFixed(2)}`
 
+export const fmtSpan = (ms: number): string => {
+  const s = Math.max(1, Math.round(ms / 1000))
+  if (s < 60) return `${s}s`
+  const m = Math.round(s / 60)
+  return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h${m % 60 ? ` ${m % 60}m` : ''}`
+}
+
 const EMOJI = /\p{Extended_Pictographic}/u
 const NARROW = /[·\s.,:;'|!il()[\]]/
 const WIDEST = /[WШЩЖЮ]/
