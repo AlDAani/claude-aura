@@ -33,9 +33,9 @@ import { fitBold, fitText, fmtCost, textWidth } from '../hooks/lib/format'
 import { toolsHeight, toolsSvg } from '../hooks/lib/draw-history'
 import { historyOf, toolName } from '../hooks/lib/history'
 import type { ToolItem } from '../hooks/lib/history'
-import { compactWindowsOf, contextPercentOf, costOf, ratesOf, windowOf } from '../hooks/lib/model'
+import { compactWindowsOf, contextPercentOf, costOf, modelName, modelTone, ratesOf, windowOf } from '../hooks/lib/model'
 import { lookOfTheme, paletteCss, paletteOf } from '../hooks/lib/palette'
-import { addRun, costumeOf, crewOf, finishRun, newCostumeOf, tierOf } from '../hooks/lib/runs'
+import { addRun, applyStep, costumeOf, crewOf, finishRun, newCostumeOf, tierOf } from '../hooks/lib/runs'
 import { plural } from '../hooks/lib/strings'
 import { groupsOf, isGroupOpen, linesOf, noteWorkflow, phaseNameOf, readWorkflowCall, readWorkflowResult, sectionsOf, shortTitleOf, withOpen, workflowIdOf } from '../hooks/lib/workflows'
 import type { Item } from '../hooks/lib/workflows'
@@ -86,6 +86,32 @@ describe('prices and context windows', () => {
     expect(cents(costOf('claude-haiku-5-5', { input_tokens: 300_000 }, true))).toBe(cents(0.03))
     const ended = finishRun(run({ steps: 0, model: 'claude-haiku-5-5' }), true, 9, { model: 'claude-haiku-5-5', input_tokens: 300_000 })
     expect(cents(ended.costUsd)).toBe(cents(0.03))
+  })
+
+  test('the 5.6 models are priced, named, toned and dressed like their line', () => {
+    expect(ratesOf('claude-opus-5-6')).toEqual([4, 20, 0.2, 5])
+    expect(ratesOf('claude-sonnet-5-6')).toEqual([2, 10, 0.1, 2.5])
+    expect(windowOf('claude-opus-5-6')).toBe(1_000_000)
+    expect(windowOf('claude-sonnet-5-6')).toBe(1_000_000)
+    expect(modelName('global.anthropic.claude-opus-5-6')).toBe('Opus 5.6')
+    expect(['claude-opus-5-6', 'claude-sonnet-5-6', 'claude-mythos-5-2', 'claude-3-5-haiku-20241022', 'mystery'].map(modelTone)).toEqual(['heavy', 'medium', 'fable', 'light', 'other'])
+    expect(newCostumeOf('Explore', 'claude-mythos-5-2', () => 0)).toBe('fable-wizard')
+    expect(newCostumeOf('Explore', 'global.anthropic.claude-sonnet-5-6', () => 0)).toBe('sonnet-chef')
+  })
+
+  test("Claude Code's own agent cost wins over the price table and survives a restart of its count", () => {
+    const step = { input_tokens: 1_000_000 }
+    const first = applyStep(run({ steps: 0, costUsd: 0 }), 'claude-opus-5-6', undefined, step, {}, { usd: 8, window: 500_000 })
+    expect(first.costUsd).toBe(8)
+    expect(first.contextMax).toBe(500_000)
+    const second = applyStep(first, 'claude-opus-5-6', undefined, step, {}, { usd: 16 })
+    expect(second.costUsd).toBe(16)
+    const restarted = applyStep(second, 'claude-opus-5-6', undefined, step, {}, { usd: 3 })
+    expect(restarted.costUsd).toBe(19)
+    expect(finishRun(restarted, true, 9, undefined, { usd: 4 }).costUsd).toBe(20)
+    expect(finishRun(restarted, true, 9).costUsd).toBe(19)
+    const priced = applyStep(run({ steps: 0, costUsd: 0 }), 'claude-opus-5-6', undefined, step, {}, { usd: undefined })
+    expect(priced.costUsd).toBe(4)
   })
 
   test('Haiku 5.5 bills long prompts at the higher tier', () => {

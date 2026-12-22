@@ -1,3 +1,5 @@
+import type { Tier } from '../../types'
+
 export type Usage = {
   input_tokens?: number
   output_tokens?: number
@@ -8,6 +10,8 @@ export type Usage = {
 }
 
 type Rates = readonly [input: number, output: number, cacheRead: number, cacheWrite: number]
+
+const FAMILY_TONE: Readonly<Record<string, Tier>> = { fable: 'fable', mythos: 'fable', opus: 'heavy', sonnet: 'medium', haiku: 'light' }
 
 type Version = { family: string; major: number; minor: number }
 
@@ -94,8 +98,8 @@ export const compactWindowsOf = (modelSettings: unknown): CompactWindows => {
   return found
 }
 
-export const windowOf = (model: string, limits: CompactWindows = {}): number => {
-  const full = modelWindowOf(model)
+export const windowOf = (model: string, limits: CompactWindows = {}, reported?: number): number => {
+  const full = reported && reported > 0 ? reported : modelWindowOf(model)
   const bare = model.replace(/\[.*\]$/, '')
   const limit = limits[bare] ?? Object.entries(limits).find(([id]) => sameModel(id, bare))?.[1]
   return limit === undefined ? full : Math.min(full, limit)
@@ -116,6 +120,11 @@ export const contextPercentOf = (c: ContextFill, limit?: number): number | null 
   if (c.breakdown && max !== undefined && max > 0) return wholePercent((c.breakdown.totalTokens / max) * 100)
   if (typeof c.percent === 'number') return wholePercent(c.percent)
   return c.breakdown && c.window > 0 ? wholePercent((c.breakdown.totalTokens / c.window) * 100) : null
+}
+
+export const modelTone = (id: string): Tier => {
+  const family = versionOf(id)?.family ?? /(fable|mythos|opus|sonnet|haiku)/i.exec(id)?.[1]?.toLowerCase()
+  return family ? (FAMILY_TONE[family] ?? 'other') : 'other'
 }
 
 export const modelName = (id: string): string => {

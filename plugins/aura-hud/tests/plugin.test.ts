@@ -364,6 +364,42 @@ test('context counts against the window the session compacts at, for the session
   expect(await drawn($, 'terminal')).toContain('main ctx 15%')
 })
 
+test("an agent's cost and window come from Claude Code when it keeps them", async ($, on) => {
+  mock.clock(on, { now: 1_000 })
+  on('ui.open', () => PLACED)
+  on('agent.spawn', () => ({ agentId: 'a1', model: 'claude-opus-5-6' }))
+  on('agent.list', () => ({
+    value: [
+      {
+        id: 'a1',
+        description: 'Read the export',
+        type: 'Explore',
+        status: 'running' as const,
+        kind: 'local_agent' as const,
+        taskStatus: 'running' as const,
+        label: 'Read the export',
+        startTime: 1_000,
+        cwd: '/work',
+        model: 'claude-opus-5-6',
+        contextWindowSize: 200_000,
+        tokenCount: 100_000,
+        tokenSamples: [],
+        cost: { usd: 7.77 },
+        hasRow: true,
+      },
+    ],
+  }))
+  on('turn.step', async function* (_engine, e) {
+    return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: 'end_turn' as const, usage: { ...OPUS_STEP, model: 'claude-opus-5-6', input_tokens: 99_800 } }
+  })
+  await $.agent.spawn({ ...SPAWN, description: 'Read the export', subagentType: 'Explore', tool_use_id: 't1' })
+  await drain($.turn.step({ turnId: 'turn-1', index: 0, model: 'claude-opus-5-6', messageCount: 2, agentId: 'a1' }))
+  const tree = await drawn($, 'terminal')
+  expect(tree).toContain('$7.77')
+  expect(tree).toContain('Opus 5.6')
+  expect(tree).toContain('"ctx"," ","50","%')
+})
+
 test('an agent step re-estimates the main context once the engine stops reporting it', async ($, on) => {
   let percent: number | undefined = 88
   const clock = mock.clock(on, { now: 1_000 })

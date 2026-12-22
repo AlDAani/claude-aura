@@ -9,6 +9,7 @@ import { historyOf } from './lib/history'
 import type { History } from './lib/history'
 import { compactWindowsOf, contextPercentOf } from './lib/model'
 import type { CompactWindows, ContextFill } from './lib/model'
+import type { Ledger } from './lib/runs'
 import { toggledSection } from './lib/panel'
 import { isLookSetting, lookOfTheme, paletteOf } from './lib/palette'
 import { addRun, applyStep, applyStepReport, crewOf, finishRun, isWorkerType, patchRun, sameCrew } from './lib/runs'
@@ -81,6 +82,15 @@ async function setTotal($: EngineInterface, usd: number | undefined): Promise<vo
 
 async function loadLimits($: EngineInterface): Promise<void> {
   limits.byModel = compactWindowsOf(await $.settings.read({ key: 'modelSettings' }))
+}
+
+async function ledgerFor($: EngineInterface, agentId: string): Promise<Ledger | undefined> {
+  try {
+    const info = (await $.agent.list()).find(a => a.id === agentId)
+    return info ? { usd: info.cost?.usd, window: info.contextWindowSize } : undefined
+  } catch {
+    return undefined
+  }
 }
 
 async function setContext($: EngineInterface, context: ContextFill): Promise<void> {
@@ -321,10 +331,11 @@ export const register: Register = on => {
     const effort = typeof e.effort === 'string' ? e.effort : undefined
     const seen = { woke: false }
     await quietly(async () => {
+      const ledger = await ledgerFor($, agentId)
       await update($, agents, list =>
         patchRun(list, agentId, a => {
           seen.woke = a.status !== 'running'
-          return applyStep(a, model, effort, usage, limits.byModel)
+          return applyStep(a, model, effort, usage, limits.byModel, ledger)
         }),
       )
       if (seen.woke) await syncCrew($)
@@ -337,7 +348,8 @@ export const register: Register = on => {
     if (agentId) {
       await quietly(async () => {
         const at = await $.clock.now()
-        await update($, agents, list => patchRun(list, agentId, a => finishRun(a, e.reason === 'answer', at, e.usage)))
+        const ledger = await ledgerFor($, agentId)
+        await update($, agents, list => patchRun(list, agentId, a => finishRun(a, e.reason === 'answer', at, e.usage, ledger)))
         await syncCrew($)
       })
     }

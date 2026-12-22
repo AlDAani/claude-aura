@@ -3,7 +3,7 @@ import type { AgentRun, AgentStatus, Crew, Flow, PlannedTask, Tier } from '../..
 import { MAX_RUNS, WORKER_PREFIX, WORKER_TIERS, WORKFLOW_AGENT } from './consts'
 import type { StepInput } from './flow'
 import { norm } from './format'
-import { costOf, sumUsage, windowOf } from './model'
+import { costOf, modelName, modelTone, sumUsage, windowOf } from './model'
 import type { CompactWindows } from './model'
 import type { Usage } from './model'
 
@@ -51,8 +51,9 @@ const isCostume = (value: string): value is Costume =>
   value === 'explore' || (['fable', 'heavy', 'careful', 'medium', 'light', 'other'] as readonly string[]).includes(value) || ALL_MODEL_COSTUMES.has(value)
 
 const familyOf = (model: string): ModelFamily | null => {
-  const name = /(?:^|[-:])(fable|opus|sonnet|haiku)(?:[-:]|$)/i.exec(model)?.[1]
-  return name ? (name.toLowerCase() as ModelFamily) : null
+  const name = /(?:^|[-:.])(fable|mythos|opus|sonnet|haiku)(?:[-:]|$)/i.exec(model)?.[1]?.toLowerCase()
+  if (!name) return null
+  return name === 'mythos' ? 'fable' : (name as ModelFamily)
 }
 
 const legacyCostumeOf = (type: string): Costume => (type === 'Explore' ? 'explore' : tierOf(type))
@@ -95,6 +96,19 @@ export const totalsOf = (list: readonly AgentRun[]): Totals => {
   return { cost, tokens }
 }
 
+export type ModelShare = { name: string; tone: Tier; cost: number }
+
+export const sharesOf = (list: readonly AgentRun[]): ModelShare[] => {
+  const shares = new Map<string, ModelShare>()
+  for (const a of list) {
+    if (!(a.costUsd > 0)) continue
+    const name = modelName(a.model)
+    const share = shares.get(name) ?? { name, tone: modelTone(a.model), cost: 0 }
+    shares.set(name, { ...share, cost: share.cost + a.costUsd })
+  }
+  return [...shares.values()].sort((a, b) => b.cost - a.cost)
+}
+
 export const progressOf = (a: AgentRun): number | null => {
   if (a.status === 'done') return 1
   if (a.stepTotal) return Math.min(1, (a.stepDone ?? 0) / a.stepTotal)
@@ -106,6 +120,14 @@ export const showsSteps = (a: AgentRun): boolean => Boolean(a.stepTotal) && a.st
 export const ctxOf = (a: AgentRun): number =>
   a.contextMax ? Math.min(100, Math.round((a.contextTokens / a.contextMax) * 100)) : 0
 
+export type Ledger = { usd?: number; window?: number }
+
+const billed = (a: AgentRun, ledger: Ledger | undefined, estimate: number): Pick<AgentRun, 'costUsd' | 'ledgerUsd'> => {
+  const usd = ledger?.usd
+  if (usd === undefined || !Number.isFinite(usd) || usd <= 0) return { costUsd: estimate, ledgerUsd: a.ledgerUsd }
+  if (a.ledgerUsd === undefined) return { costUsd: a.steps === 0 ? usd : Math.max(a.costUsd, usd), ledgerUsd: usd }
+  return { costUsd: a.costUsd + (usd >= a.ledgerUsd ? usd - a.ledgerUsd : usd), ledgerUsd: usd }
+}
 
 export const addRun = (list: readonly AgentRun[], e: SpawnInput, started: SpawnResult, at: number, workflow?: string, limits: CompactWindows = {}): AgentRun[] => {
   const key = norm(e.description)
@@ -139,7 +161,7 @@ export const patchRun = (list: AgentRun[], agentId: string, change: (a: AgentRun
   return next
 }
 
-export const applyStep = (a: AgentRun, model: string, effort: string | undefined, u: Usage, limits: CompactWindows = {}): AgentRun => {
+export const applyStep = (a: AgentRun, model: string, effort: string | undefined, u: Usage, limits: CompactWindows = {}, ledger?: Ledger): AgentRun => {
   const used = sumUsage(u)
   return {
     ...a,
@@ -148,19 +170,19 @@ export const applyStep = (a: AgentRun, model: string, effort: string | undefined
     status: 'running',
     endedAt: undefined,
     contextTokens: used,
-    contextMax: windowOf(model, limits),
+    contextMax: windowOf(model, limits, ledger?.window),
     tokens: a.tokens + used,
-    costUsd: a.costUsd + costOf(model, u),
+    ...billed(a, ledger, a.costUsd + costOf(model, u)),
     steps: a.steps + 1,
   }
 }
 
-export const finishRun = (a: AgentRun, isAnswer: boolean, at: number, usage?: Usage & { model?: string }): AgentRun => {
+export const finishRun = (a: AgentRun, isAnswer: boolean, at: number, usage?: Usage & { model?: string }, ledger?: Ledger): AgentRun => {
   const status: AgentStatus = isAnswer ? 'done' : 'failed'
   const ended = { ...a, status, endedAt: at }
-  if (a.steps > 0 || !usage) return ended
+  if (a.steps > 0 || !usage) return { ...ended, ...billed(a, ledger, a.costUsd) }
   const model = usage.model || a.model
-  return { ...ended, model, tokens: sumUsage(usage), costUsd: costOf(model, usage, true) }
+  return { ...ended, model, tokens: sumUsage(usage), ...billed(a, ledger, costOf(model, usage, true)) }
 }
 
 export const applyStepReport = (a: AgentRun, input: StepInput): AgentRun => {

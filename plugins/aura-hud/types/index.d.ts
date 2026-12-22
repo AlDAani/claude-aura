@@ -38,6 +38,7 @@ export type AgentRun = {
   contextMax: number
   tokens: number
   costUsd: number
+  ledgerUsd?: number
   steps: number
   round: number
   stepDone?: number
