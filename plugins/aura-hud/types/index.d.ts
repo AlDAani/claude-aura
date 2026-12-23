@@ -73,6 +73,11 @@ export type Panel = {
   openGroups?: Record<string, boolean>
 }
 
+export type Place = {
+  run: string
+  isEnd: boolean
+}
+
 declare module 'claude-code' {
   interface PluginState {
     'aura-hud': {
@@ -81,6 +86,7 @@ declare module 'claude-code' {
       workflows: WorkflowRun[]
       crew: Crew
       panel: Panel
+      place: Place
       look: Look
       total: number | null
       context: number | null

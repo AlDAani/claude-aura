@@ -42,6 +42,7 @@ import type { Costume } from '../hooks/lib/runs'
 import { plural } from '../hooks/lib/strings'
 import { groupsOf, isGroupOpen, linesOf, noteWorkflow, phaseNameOf, readWorkflowCall, readWorkflowResult, sectionsOf, shortTitleOf, withOpen, workflowIdOf } from '../hooks/lib/workflows'
 import type { Item } from '../hooks/lib/workflows'
+import { isEndLost, NO_PLACE, placeAfter, samePlace } from '../hooks/lib/place'
 
 const run = (over: Partial<AgentRun>): AgentRun => ({
   id: 'a1',
@@ -1054,5 +1055,31 @@ describe('workflows', () => {
     expect(contextPercentOf({ window: 1_000_000, tokens: 150_000, percent: 15 }, 0)).toBe(15)
     expect(contextPercentOf({ window: 1_000_000, tokens: 150_000, percent: 15, breakdown: { totalTokens: 149_000, rawMaxTokens: 300_000 } })).toBe(50)
     expect(contextPercentOf({ window: 200_000, breakdown: { totalTokens: 500_000 } })).toBe(100)
+  })
+})
+
+describe('place in the agent screen', () => {
+  const rows = { bodyRows: 30, contentRows: 801 }
+
+  test('only the bottom of a scrolled screen counts as its end', () => {
+    expect(placeAfter('a1', { ...rows, offset: 771 })).toEqual({ run: 'a1', isEnd: true })
+    expect(placeAfter('a1', { ...rows, offset: 770 }).isEnd).toBe(true)
+    expect(placeAfter('a1', { ...rows, offset: 765 }).isEnd).toBe(false)
+    expect(placeAfter('a1', { bodyRows: 30, contentRows: 12, offset: 0 }).isEnd).toBe(false)
+  })
+
+  test('the end is lost only when the same agent, left at its end, shows from the top', () => {
+    const atEnd = { run: 'a1', isEnd: true }
+    expect(isEndLost(atEnd, 'a1', 0)).toBe(true)
+    expect(isEndLost(atEnd, 'a1', 40)).toBe(false)
+    expect(isEndLost(atEnd, 'a2', 0)).toBe(false)
+    expect(isEndLost({ run: 'a1', isEnd: false }, 'a1', 0)).toBe(false)
+    expect(isEndLost({ run: '', isEnd: true }, '', 0)).toBe(false)
+    expect(isEndLost(NO_PLACE, 'a1', 0)).toBe(false)
+  })
+
+  test('a scroll that changes nothing worth keeping is the same place', () => {
+    expect(samePlace(placeAfter('a1', { ...rows, offset: 100 }), placeAfter('a1', { ...rows, offset: 300 }))).toBe(true)
+    expect(samePlace(placeAfter('a1', { ...rows, offset: 100 }), placeAfter('a1', { ...rows, offset: 771 }))).toBe(false)
   })
 })

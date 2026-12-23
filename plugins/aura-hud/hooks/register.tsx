@@ -12,6 +12,7 @@ import { compactWindowsOf, contextPercentOf } from './lib/model'
 import type { CompactWindows, ContextFill } from './lib/model'
 import type { Ledger } from './lib/runs'
 import { toggledSection } from './lib/panel'
+import { isEndLost, NO_PLACE, placeAfter, samePlace } from './lib/place'
 import { isLookSetting, lookOfTheme, paletteOf } from './lib/palette'
 import { addRun, applyStep, applyStepReport, crewOf, finishRun, isWorkerType, patchRun, sameCrew } from './lib/runs'
 import { S } from './lib/strings'
@@ -34,6 +35,7 @@ const panel = atom({ plugin: 'aura-hud', key: 'panel' } as const, {
   isBriefOpen: false,
   openGroups: {},
 })
+const place = atom({ plugin: 'aura-hud', key: 'place' } as const, NO_PLACE)
 const look = atom({ plugin: 'aura-hud', key: 'look' } as const, 'claude')
 const total = atom({ plugin: 'aura-hud', key: 'total' } as const, null)
 const mainContext = atom({ plugin: 'aura-hud', key: 'context' } as const, null)
@@ -48,6 +50,7 @@ const LOG_PIECE = 4 * 1024 * 1024
 const LOG_LIMIT = { running: 2 * LOG_PIECE, finished: 8 * LOG_PIECE } as const
 const HISTORY_CACHE = 24
 const REVEAL_AFTER_MS = 60
+const RETURN_AFTER_MS = 250
 const RECOUNT_AFTER_MS = [400, 2_500] as const
 const RECOUNT_EVERY_MS = 5_000
 const LIMIT_KEPT_MS = 60_000
@@ -55,6 +58,7 @@ const STEPS_EVERY_MS = 1_000
 
 const histories = new Map<string, { key: string; found: History }>()
 const opened = { log: NO_LOG }
+const view = { offset: 1 }
 const steps: { edits: ((list: AgentRun[]) => AgentRun[])[]; at: number; isWaiting: boolean } = { edits: [], at: Number.NEGATIVE_INFINITY, isWaiting: false }
 const recounted = { at: Number.NEGATIVE_INFINITY }
 const limits: { byModel: CompactWindows; main: { window: number; limit: number; at: number } } = {
@@ -193,6 +197,17 @@ async function historyFor($: EngineInterface, run: AgentRun, agentId: string): P
 async function reveal($: EngineInterface, to: UiScrollTarget, block: UiScrollBlock): Promise<void> {
   await $.clock.sleep(REVEAL_AFTER_MS)
   await $.ui.scroll({ in: PANE, to, block })
+}
+
+async function returnToEnd($: EngineInterface): Promise<void> {
+  if (!isEndLost(await read($, place), (await read($, panel)).openRun, view.offset)) return
+  await $.ui.scroll({ in: PANE, to: 'end', block: 'end' })
+}
+
+function noteShownAt($: EngineInterface, offset: number): void {
+  const isBackAtTop = view.offset > 0 && offset === 0
+  view.offset = offset
+  if (isBackAtTop) $.clock.after(RETURN_AFTER_MS, () => void quietly(() => returnToEnd($)))
 }
 
 async function storedLook($: EngineInterface): Promise<LookSetting> {
@@ -402,8 +417,18 @@ export const register: Register = on => {
     return next(e)
   })
 
+  on('ui.scroll', { component: 'Pane', requestId: PANE }, async ($, e, next) => {
+    const moved = await next(e)
+    await quietly(async () => {
+      const now = placeAfter((await read($, panel)).openRun, e)
+      await update($, place, prev => (samePlace(prev, now) ? prev : now))
+    })
+    return moved
+  })
+
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const ui = $.ui.resolve(e)
+    if (e.surface === 'desktop') noteShownAt($, e.props.scroll.offset)
     const list = await read($, agents)
     const records = await read($, workflows)
     const p = await read($, panel)
@@ -426,6 +451,7 @@ export const register: Register = on => {
         },
         {
           back: () => {
+            void update($, place, () => NO_PLACE)
             void update($, panel, prev => ({ ...prev, openRun: '' })).then(() => quietly(() => reveal($, { key: run.id }, 'center')))
           },
           toggleBrief: () => update($, panel, prev => ({ ...prev, isBriefOpen: !prev.isBriefOpen })),
@@ -453,6 +479,7 @@ export const register: Register = on => {
         toggleGroup: (id, isOpen) => update($, panel, prev => ({ ...prev, openGroups: withOpen(prev.openGroups, id, !isOpen) })),
         openRun: id => {
           const edge = list.find(a => a.id === id)?.status === 'running' ? 'end' : 'start'
+          void update($, place, () => ({ run: id, isEnd: edge === 'end' }))
           void update($, panel, prev => ({ ...prev, openRun: id, isBriefOpen: false })).then(() => quietly(() => reveal($, edge, edge)))
         },
       },
