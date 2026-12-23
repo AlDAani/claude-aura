@@ -254,6 +254,68 @@ test('a workflow agent shows the history saved on disk, and a plain note when th
   }
 })
 
+test('a burst of steps redraws the list once a second and loses none', async ($, on) => {
+  const clock = mock.clock(on, { now: 10_000 })
+  on('ui.open', () => PLACED)
+  on('agent.spawn', () => ({ agentId: 'a1', model: 'claude-opus-5-5' }))
+  on('turn.complete', () => ({ text: '' }))
+  on('turn.step', async function* (_engine, e) {
+    return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: 'end_turn' as const, usage: { ...OPUS_STEP, input_tokens: 100_000, output_tokens: 0 } }
+  })
+  const step = () => drain($.turn.step({ turnId: 'turn-1', index: 0, model: 'claude-opus-5-5', messageCount: 2, agentId: 'a1' }))
+  await $.agent.spawn({ ...SPAWN, description: 'Read the export', subagentType: 'Explore', tool_use_id: 't1' })
+  await step()
+  expect(await drawn($, 'terminal')).toContain('100k')
+  await step()
+  await step()
+  expect(await drawn($, 'terminal')).toContain('100k')
+  await clock.advance(1_000)
+  expect(await drawn($, 'terminal')).toContain('300k')
+  await step()
+  await $.turn.complete({ ...TURN, agentId: 'a1', reason: 'answer' } as never)
+  const last = await drawn($, 'terminal')
+  expect(last).toContain('400k')
+  expect(last).toContain('Finished')
+})
+
+test('an open working agent reads only what its transcript gained', async ($, on) => {
+  const clock = mock.clock(on, { now: 1_000 })
+  const row = (role: string, text: string) => `${JSON.stringify({ type: role, message: { role, content: [{ type: 'text', text }] } })}\n`
+  let log = row('user', 'Check the links') + row('assistant', 'First note.')
+  const reads: (readonly [number, number])[] = []
+  on('ui.open', () => PLACED)
+  on('tool.call', () => launched('check-links', 'wf_links'))
+  on('agent.spawn', () => ({ agentId: 'a1', model: 'claude-opus-5-5' }))
+  on('session.messages', () => ({ value: { deny: 'no conversation' } }))
+  on('session.info', () => ({ value: { transcriptPath: '/p/s1.jsonl' } }))
+  on('fs.exists', () => ({ value: true }))
+  on('fs.stat', () => ({ value: { kind: 'file', size: log.length, mtimeMs: 1, isLink: false, version: 1 } }))
+  on('fs.read', (_engine, e) => {
+    const { offset = 0, length = log.length } = e as { offset?: number; length?: number }
+    reads.push([offset, length])
+    return { value: log.slice(offset, offset + length) }
+  })
+  on('turn.step', async function* (_engine, e) {
+    return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: 'end_turn' as const, usage: OPUS_STEP }
+  })
+  await $.tool.call({ tool: 'Workflow', name: 'check-links' })
+  await $.agent.spawn({ ...SPAWN, description: 'links', subagentType: 'workflow-subagent', tool_use_id: 'w1', workflow: { runId: 'wf_links', agentIndex: 1 } })
+  const ui = await $.ui.mount({ plugin: PLUGIN, surface: 'desktop', component: 'Pane', requestId: PANE, props: PANE_PROPS })
+  await ui.press({ key: 'open-a1' })
+  await clock.advance(100)
+  expect(JSON.stringify(await ui.drawn())).toContain('First note.')
+  const before = log.length
+  log += row('assistant', 'Second note.')
+  await drain($.turn.step({ turnId: 'turn-1', index: 0, model: 'claude-opus-5-5', messageCount: 2, agentId: 'a1' }))
+  await clock.advance(200)
+  const after = JSON.stringify(await ui.drawn())
+  expect(after).toContain('First note.')
+  expect(after).toContain('Second note.')
+  expect(reads[0]).toEqual([0, before])
+  expect(reads.slice(1)).toEqual([[before, log.length - before]])
+  await ui.unmount()
+})
+
 test('the commands run beside a turn instead of waiting for it or ending it', async ($, on) => {
   const registered: { name: string; immediate?: true }[] = []
   mock.clock(on, { now: 1_000 })
@@ -395,7 +457,7 @@ test('context counts against the window the session compacts at, for the session
   await clock.advance(1_000)
   expect(await drawn($, 'terminal')).toContain('"ctx"," ","10","%')
   limit = WINDOW
-  await clock.advance(6_000)
+  await clock.advance(61_000)
   await $.session.measure({ context: { window: WINDOW, tokens: 151_500, percent: 15 }, rateLimits: [], changed: ['context'] })
   expect(await drawn($, 'terminal')).toContain('main ctx 15%')
 })

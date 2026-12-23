@@ -38,9 +38,27 @@ export const withoutImages = (log: string): string => log.replace(IMAGE_DATA, '"
 
 export type Span = { offset: number; length: number }
 
-export const spansOf = (size: number, limit: number, piece: number): Span[] => {
+export type SavedLog = Readonly<{ path: string; size: number; text: string; isCut: boolean }>
+
+export const NO_LOG: SavedLog = { path: '', size: 0, text: '', isCut: false }
+
+export const logToExtend = (held: SavedLog, path: string, size: number, limit: number, isWhole: boolean): SavedLog => {
+  const isUsable = held.path === path && held.size <= size && size - held.size <= limit && !(isWhole && held.isCut)
+  if (isUsable) return held
+  const from = Math.max(0, size - limit)
+  return { path, size: from, text: '', isCut: from > 0 }
+}
+
+export const extendedLog = (log: SavedLog, added: string, size: number, maxText: number): SavedLog => {
+  const text = withoutImages(log.text + added)
+  if (text.length <= maxText) return { ...log, size, text }
+  const tail = text.slice(-maxText)
+  return { ...log, size, text: tail.slice(tail.indexOf('\n') + 1), isCut: true }
+}
+
+export const spansOf = (from: number, size: number, piece: number): Span[] => {
   const spans: Span[] = []
-  for (let offset = Math.max(0, size - limit); offset < size; offset += piece) spans.push({ offset, length: Math.min(piece, size - offset) })
+  for (let offset = from; offset < size; offset += piece) spans.push({ offset, length: Math.min(piece, size - offset) })
   return spans
 }
 

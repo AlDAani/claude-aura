@@ -9,7 +9,7 @@
       "name": "aura-hud",
       "source": "./plugins/aura-hud",
       "description": "Mod: a live agents panel for any subagents, grouped by the workflow that started them, in Claude, ChatGPT Dark or WebStorm Islands Dark colors.",
-      "version": "1.12.0",
+      "version": "1.12.1",
       "category": "mod"
     }
   ]

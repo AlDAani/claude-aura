@@ -7,7 +7,7 @@ import { MAX_NOTE, MAX_STEPS, MAX_TASK_TITLE, MAX_TASKS, MAX_TITLE, PHASES, WORK
 import { blank, isNewFlow, label, merge, readProgress, readStep, workerFlow } from './lib/flow'
 import { historyOf } from './lib/history'
 import type { History } from './lib/history'
-import { agentLogPaths, messagesIn, spansOf, withoutImages } from './lib/transcript'
+import { agentLogPaths, extendedLog, logToExtend, messagesIn, NO_LOG, spansOf, withoutImages } from './lib/transcript'
 import { compactWindowsOf, contextPercentOf } from './lib/model'
 import type { CompactWindows, ContextFill } from './lib/model'
 import type { Ledger } from './lib/runs'
@@ -50,8 +50,12 @@ const HISTORY_CACHE = 24
 const REVEAL_AFTER_MS = 60
 const RECOUNT_AFTER_MS = [400, 2_500] as const
 const RECOUNT_EVERY_MS = 5_000
+const LIMIT_KEPT_MS = 60_000
+const STEPS_EVERY_MS = 1_000
 
 const histories = new Map<string, { key: string; found: History }>()
+const opened = { log: NO_LOG }
+const steps: { edits: ((list: AgentRun[]) => AgentRun[])[]; at: number; isWaiting: boolean } = { edits: [], at: Number.NEGATIVE_INFINITY, isWaiting: false }
 const recounted = { at: Number.NEGATIVE_INFINITY }
 const limits: { byModel: CompactWindows; main: { window: number; limit: number; at: number } } = {
   byModel: {},
@@ -99,7 +103,7 @@ async function ledgerFor($: EngineInterface, agentId: string): Promise<Ledger | 
 
 async function setContext($: EngineInterface, context: ContextFill): Promise<void> {
   const at = await $.clock.now()
-  if (limits.main.window !== context.window || at - limits.main.at >= RECOUNT_EVERY_MS) return recountContext($)
+  if (limits.main.window !== context.window || at - limits.main.at >= LIMIT_KEPT_MS) return recountContext($)
   const next = contextPercentOf(context, limits.main.limit)
   if (next === null) return
   await update($, mainContext, prev => (prev === next ? prev : next))
@@ -127,6 +131,27 @@ async function syncTotal($: EngineInterface, isFresh = false): Promise<void> {
   await recountContext($)
 }
 
+async function showSteps($: EngineInterface): Promise<void> {
+  const edits = steps.edits.splice(0)
+  if (!edits.length) return
+  steps.at = await $.clock.now()
+  await update($, agents, list => edits.reduce((runs, edit) => edit(runs), list))
+  await syncCrew($)
+  void quietly(() => syncTotal($))
+}
+
+async function noteStep($: EngineInterface, edit: (list: AgentRun[]) => AgentRun[]): Promise<void> {
+  steps.edits.push(edit)
+  const wait = STEPS_EVERY_MS - ((await $.clock.now()) - steps.at)
+  if (wait <= 0) return showSteps($)
+  if (steps.isWaiting) return
+  steps.isWaiting = true
+  $.clock.after(wait, () => {
+    steps.isWaiting = false
+    void quietly(() => showSteps($))
+  })
+}
+
 async function joinWorkflow($: EngineInterface, note: WorkflowNote): Promise<string | undefined> {
   const at = await $.clock.now()
   return workflowIdOf(await update($, workflows, list => noteWorkflow(list, note, at)), note)
@@ -138,11 +163,14 @@ async function savedHistory($: EngineInterface, run: AgentRun, agentId: string):
   for (const path of agentLogPaths(transcriptPath, runId, agentId)) {
     if (!(await $.fs.exists(path))) continue
     const { size } = await $.fs.stat(path)
-    const limit = run.status === 'running' ? LOG_LIMIT.running : LOG_LIMIT.finished
-    let log = ''
-    for (const span of spansOf(size, limit, LOG_PIECE)) log += withoutImages(await $.fs.read(path, span))
-    const messages = messagesIn(withoutImages(log))
-    if (size <= limit) return historyOf(messages, HISTORY_ITEMS)
+    const isRunning = run.status === 'running'
+    const base = logToExtend(opened.log, path, size, isRunning ? LOG_LIMIT.running : LOG_LIMIT.finished, !isRunning)
+    let added = ''
+    for (const span of spansOf(base.size, size, LOG_PIECE)) added += withoutImages(await $.fs.read(path, span))
+    const log = extendedLog(base, added, size, LOG_LIMIT.running)
+    opened.log = isRunning ? log : NO_LOG
+    const messages = messagesIn(log.text)
+    if (!log.isCut) return historyOf(messages, HISTORY_ITEMS)
     const head = await $.fs.read(path, { offset: 0, length: LOG_HEAD })
     const first = messagesIn(head.slice(0, head.indexOf('\n') + 1)).slice(0, 1)
     return { ...historyOf([...first, ...messages], HISTORY_ITEMS), isPartial: true }
@@ -333,6 +361,7 @@ export const register: Register = on => {
     const started = await next(e)
     if (started.deny !== undefined) return started
     await quietly(async () => {
+      await showSteps($)
       const at = await $.clock.now()
       const wasIdle = (await read($, crew)).running === 0
       const group = e.workflow ? await joinWorkflow($, { runId: e.workflow.runId, callId: e.tool_use_id, name: '', phases: [] }) : undefined
@@ -348,20 +377,13 @@ export const register: Register = on => {
     const result = yield* next(e)
     const agentId = e.agentId
     const usage = result.usage
-    if (usage) void quietly(() => syncTotal($))
+    if (usage && !agentId) void quietly(() => syncTotal($))
     if (!agentId || !usage) return result
     const model = usage.model || e.model || ''
     const effort = typeof e.effort === 'string' ? e.effort : undefined
-    const seen = { woke: false }
     await quietly(async () => {
       const ledger = await ledgerFor($, agentId)
-      await update($, agents, list =>
-        patchRun(list, agentId, a => {
-          seen.woke = a.status !== 'running'
-          return applyStep(a, model, effort, usage, limits.byModel, ledger)
-        }),
-      )
-      if (seen.woke) await syncCrew($)
+      await noteStep($, list => patchRun(list, agentId, a => applyStep(a, model, effort, usage, limits.byModel, ledger)))
     })
     return result
   })
@@ -370,6 +392,7 @@ export const register: Register = on => {
     const agentId = e.agentId
     if (agentId) {
       await quietly(async () => {
+        await showSteps($)
         const at = await $.clock.now()
         const ledger = await ledgerFor($, agentId)
         await update($, agents, list => patchRun(list, agentId, a => finishRun(a, e.reason === 'answer', at, e.usage, ledger)))
@@ -386,15 +409,15 @@ export const register: Register = on => {
     const p = await read($, panel)
     const lookId = await read($, look)
     const at = await $.clock.now()
-    const opened = p.openRun ? list.find(a => a.id === p.openRun) : undefined
-    if (opened?.agentId) {
-      const found = await historyFor($, opened, opened.agentId).catch(() => null)
+    const run = p.openRun ? list.find(a => a.id === p.openRun) : undefined
+    if (run?.agentId) {
+      const found = await historyFor($, run, run.agentId).catch(() => null)
       return historyTree(
         ui,
         {
           surface: e.surface,
-          run: opened,
-          workflow: workflowNameOf(records, opened.workflow),
+          run,
+          workflow: workflowNameOf(records, run.workflow),
           history: found,
           isBriefOpen: Boolean(p.isBriefOpen),
           look: lookId,
@@ -403,12 +426,13 @@ export const register: Register = on => {
         },
         {
           back: () => {
-            void update($, panel, prev => ({ ...prev, openRun: '' })).then(() => quietly(() => reveal($, { key: opened.id }, 'center')))
+            void update($, panel, prev => ({ ...prev, openRun: '' })).then(() => quietly(() => reveal($, { key: run.id }, 'center')))
           },
           toggleBrief: () => update($, panel, prev => ({ ...prev, isBriefOpen: !prev.isBriefOpen })),
         },
       )
     }
+    opened.log = NO_LOG
     return paneTree(
       ui,
       {

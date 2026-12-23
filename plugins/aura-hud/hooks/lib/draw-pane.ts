@@ -85,7 +85,11 @@ const METER_MIN = 24
 const METER_MAX = 64
 const MIN_TILE = 92
 const HOT_CONTEXT = 80
-export const LIVE = '.live{animation:p 1.6s ease-in-out infinite}@keyframes p{50%{opacity:.3}}@media (prefers-reduced-motion: reduce){.live{animation:none}}'
+const pulseCss = (delay: string): string =>
+  `.live{animation:p ${PULSE_MS / 1000}s steps(1) infinite${delay}}@keyframes p{0%{opacity:1}25%,75%{opacity:.65}50%{opacity:.3}}` +
+  '@media (prefers-reduced-motion: reduce){.live{animation:none}}'
+
+export const LIVE = pulseCss('')
 const SEP = '\u0001'
 const CACHE_LIMIT = 400
 const HEADER_INK: readonly InkClass[] = ['t', 's', 'tile', 'ln', 'lf', 'k', 'er']
@@ -412,9 +416,7 @@ export const bodyHeightOf = (a: AgentRun): number => (hasSecondLine(a) ? BODY_TW
 
 const phaseOf = (at: number, periodMs: number): string => ((at % periodMs) / 1000).toFixed(3)
 
-const liveCss = (at: number): string =>
-  `.live{animation:p ${PULSE_MS / 1000}s ease-in-out infinite;animation-delay:-${phaseOf(at, PULSE_MS)}s}@keyframes p{50%{opacity:.3}}` +
-  '@media (prefers-reduced-motion: reduce){.live{animation:none}}'
+const liveCss = (at: number): string => pulseCss(`;animation-delay:-${phaseOf(at, PULSE_MS)}s`)
 
 const chipOf = (name: string, tone: Tier): { width: number; body: string } => {
   const width = r1(CHIP_TEXT_X + textWidth(name, 11) * CHIP_ROOM + CHIP_PAD)

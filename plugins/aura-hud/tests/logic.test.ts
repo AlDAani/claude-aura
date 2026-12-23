@@ -27,16 +27,17 @@ import {
   stripLayout,
   summaryText,
 } from '../hooks/lib/draw-pane'
-import { crabPhase, LOOP_MS } from '../hooks/lib/crab'
+import { crabCss, crabPhase, LOOP_MS } from '../hooks/lib/crab'
 import { blank, label, merge, readProgress, readStep } from '../hooks/lib/flow'
 import { fitBold, fitText, fmtCost, fmtSpan, textWidth } from '../hooks/lib/format'
 import { toolsHeight, toolsSvg } from '../hooks/lib/draw-history'
 import { briefOf, commandLine, historyOf, toolName } from '../hooks/lib/history'
-import { agentLogPaths, messagesIn, spansOf, withoutImages } from '../hooks/lib/transcript'
+import { agentLogPaths, extendedLog, logToExtend, messagesIn, NO_LOG, spansOf, withoutImages } from '../hooks/lib/transcript'
 import type { ToolItem } from '../hooks/lib/history'
 import { compactWindowsOf, contextPercentOf, costOf, modelName, modelTone, ratesOf, windowOf } from '../hooks/lib/model'
 import { lookOfTheme, paletteCss, paletteOf } from '../hooks/lib/palette'
-import { addRun, applyStep, costumeOf, crewOf, finishRun, newCostumeOf, sharesOf, tierOf, totalsOf } from '../hooks/lib/runs'
+import { COSTUMES_BY_MODEL, addRun, applyStep, costumeOf, crewOf, finishRun, newCostumeOf, sharesOf, tierOf, totalsOf } from '../hooks/lib/runs'
+import type { Costume } from '../hooks/lib/runs'
 import { plural } from '../hooks/lib/strings'
 import { groupsOf, isGroupOpen, linesOf, noteWorkflow, phaseNameOf, readWorkflowCall, readWorkflowResult, sectionsOf, shortTitleOf, withOpen, workflowIdOf } from '../hooks/lib/workflows'
 import type { Item } from '../hooks/lib/workflows'
@@ -405,7 +406,7 @@ describe('drawing', () => {
   test('a redraw with the same numbers keeps the drawing, and a new one picks up the motion where the clock is', () => {
     const working = run({ id: 'pulse', agentId: 'pulse', type: 'general-purpose' })
     const first = rowCrabSvg(working, 'claude', 10_000)
-    expect(first).toContain('.live{animation:p 1.6s ease-in-out infinite;animation-delay:-0.400s}')
+    expect(first).toContain('.live{animation:p 1.6s steps(1) infinite;animation-delay:-0.400s}')
     expect(first).toContain(`.run,.run *{animation-delay:-${(crabPhase('pulse', 10_000) / 1000).toFixed(3)}s!important}`)
     expect(rowCrabSvg({ ...working, costUsd: 9, steps: 99 }, 'claude', 11_000)).toBe(first)
     expect(rowCrabSvg(working, 'claude', 11_000)).toContain('.run .la{animation')
@@ -527,6 +528,24 @@ describe('drawing', () => {
     expect(crabPhase('a', 1_000)).not.toBe(crabPhase('b', 1_000))
     expect((crabPhase('a', 2_234) - crabPhase('a', 1_000) + LOOP_MS) % LOOP_MS).toBe(1_234)
     expect(crabPhase('a', LOOP_MS * 3 + 5)).toBe(crabPhase('a', 5))
+  })
+
+  test('every movement is a step on one shared beat, so the screen rests in between', () => {
+    const costumes = [...new Set(Object.values(COSTUMES_BY_MODEL).flat()), 'fable', 'heavy', 'careful', 'medium', 'light', 'explore'] as Costume[]
+    const live = rowCrabSvg(run({ id: 'beat', status: 'running' }), 'claude', 0)
+    const css = crabCss(costumes) + live
+    expect(css).not.toMatch(/ease|linear|cubic-bezier/)
+    const periods = [...css.matchAll(/animation:(\w+) ([\d.]+)s ([^;}]+)/g)]
+    expect(periods.length).toBeGreaterThan(8)
+    for (const [, name, seconds, rest] of periods) {
+      expect(rest).toContain('steps(1)')
+      const frames = css.split(`@keyframes ${name}{`)[1]?.split('}}')[0] ?? ''
+      for (const [, percent] of frames.matchAll(/([\d.]+)%/g)) {
+        const at = (Number(percent) / 100) * Number(seconds) * 1000
+        expect(Math.abs(at - Math.round(at / 200) * 200)).toBeLessThan(1)
+      }
+    }
+    expect((crabPhase('a', 0) - crabPhase('b', 0)) % 400).toBe(0)
   })
 
   test('a working agent hops, a finished one stands still', () => {
@@ -730,14 +749,29 @@ describe('agent history', () => {
   })
 
   test('a big transcript is read in pieces, keeping its newest part and dropping its images', () => {
-    expect(spansOf(10, 100, 4)).toEqual([{ offset: 0, length: 4 }, { offset: 4, length: 4 }, { offset: 8, length: 2 }])
-    expect(spansOf(10, 6, 4)).toEqual([{ offset: 4, length: 4 }, { offset: 8, length: 2 }])
-    expect(spansOf(0, 6, 4)).toEqual([])
+    expect(spansOf(0, 10, 4)).toEqual([{ offset: 0, length: 4 }, { offset: 4, length: 4 }, { offset: 8, length: 2 }])
+    expect(spansOf(4, 10, 4)).toEqual([{ offset: 4, length: 4 }, { offset: 8, length: 2 }])
+    expect(spansOf(0, 0, 4)).toEqual([])
     const image = JSON.stringify({ type: 'image', source: { type: 'base64', data: 'iVBOR/+='.repeat(100) } })
     expect(withoutImages(image)).toBe('{"type":"image","source":{"type":"base64","data":""}}')
     const cut = image.length / 2
     expect(withoutImages(withoutImages(image.slice(0, cut)) + withoutImages(image.slice(cut)))).toBe('{"type":"image","source":{"type":"base64","data":""}}')
     expect(withoutImages('{"data":"short"}')).toBe('{"data":"short"}')
+  })
+
+  test('a growing transcript is read on from where the last read ended', () => {
+    const start = logToExtend(NO_LOG, '/a', 10, 100, false)
+    expect(start).toEqual({ path: '/a', size: 0, text: '', isCut: false })
+    const held = extendedLog(start, 'one\ntwo\n', 10, 100)
+    expect(logToExtend(held, '/a', 14, 100, false)).toBe(held)
+    expect(extendedLog(held, 'new\n', 14, 100).text).toBe('one\ntwo\nnew\n')
+    expect(logToExtend(held, '/b', 14, 100, false).size).toBe(0)
+    expect(logToExtend(held, '/a', 4, 100, false).size).toBe(0)
+    expect(logToExtend(held, '/a', 200, 100, false)).toEqual({ path: '/a', size: 100, text: '', isCut: true })
+    const trimmed = extendedLog(held, 'new\n', 14, 6)
+    expect([trimmed.text, trimmed.isCut]).toEqual(['new\n', true])
+    expect(logToExtend(trimmed, '/a', 14, 100, false)).toBe(trimmed)
+    expect(logToExtend(trimmed, '/a', 14, 100, true)).toEqual({ path: '/a', size: 0, text: '', isCut: false })
   })
 
   test('a transcript is only looked for inside the session folder', () => {

@@ -257,10 +257,10 @@ export const crab = (
   `<g class="c-${costume}${isWalking ? ' run' : ''}">${innerOf(costume, accent)}</g></g>`
 
 export const LOOP_MS = 4800
-const TICK_MS = 100
+const BEAT_MS = 400
 
 export const crabPhase = (id: string, at: number): number =>
-  (((at + stableIndex(id, LOOP_MS / TICK_MS) * TICK_MS) % LOOP_MS) + LOOP_MS) % LOOP_MS
+  (((at + stableIndex(id, LOOP_MS / BEAT_MS) * BEAT_MS) % LOOP_MS) + LOOP_MS) % LOOP_MS
 
 const loop = (name: string, ms: number): string => `${name} ${ms / 1000}s steps(1) infinite`
 
@@ -274,9 +274,9 @@ const WALK =
   `.run .bd{animation:${loop('sq', LOOP_MS)}}` +
   `.run .ey{transform-origin:50% 100%;animation:${loop('bl', LOOP_MS)}}` +
   `.run .la{animation:${loop('sa', 800)}}.run .lb{animation:${loop('sb', 800)}}` +
-  keys('hop', [[0, UP(0)], [1500, UP(1)], [1600, UP(2)], [1800, UP(1)], [1900, UP(0)], [3900, UP(1)], [4100, UP(0)]]) +
-  keys('sq', [[0, 'none'], [1400, 'translateY(1px)'], [1500, 'none'], [1900, 'translateY(1px)'], [2000, 'none'], [4100, 'translateY(1px)'], [4200, 'none']]) +
-  keys('bl', [[0, 'none'], [3000, 'scaleY(.5)'], [3100, 'none']]) +
+  keys('hop', [[0, UP(0)], [1600, UP(1)], [1800, UP(2)], [2000, UP(1)], [2200, UP(0)], [4000, UP(1)], [4200, UP(0)]]) +
+  keys('sq', [[0, 'none'], [1400, 'translateY(1px)'], [1600, 'none'], [2200, 'translateY(1px)'], [2400, 'none'], [4200, 'translateY(1px)'], [4400, 'none']]) +
+  keys('bl', [[0, 'none'], [3000, 'scaleY(.5)'], [3200, 'none']]) +
   keys('sa', [[0, 'none'], [400, UP(1)]], 800) +
   keys('sb', [[0, UP(1)], [400, 'none']], 800)
 
@@ -298,15 +298,15 @@ const PROPS: Readonly<Record<string, string>> = {
     keys('twist', [[0, 'none'], [600, 'scaleX(-1)']], 1200),
   medium:
     `.c-medium.run .pan{animation:${loop('tilt', 2400)}}.c-medium.run .egg{animation:${loop('flip', 2400)}}` +
-    keys('tilt', [[0, 'none'], [200, UP(1)], [300, 'none']], 2400) +
-    keys('flip', [[0, 'none'], [300, UP(2)], [400, UP(4)], [500, UP(5)], [700, UP(4)], [800, UP(2)], [900, 'none']], 2400),
+    keys('tilt', [[0, 'none'], [200, UP(1)], [400, 'none']], 2400) +
+    keys('flip', [[0, 'none'], [200, UP(2)], [400, UP(5)], [600, UP(4)], [800, UP(2)], [1000, 'none']], 2400),
   light:
     `.c-light.run .la{animation:${loop('sa', 400)}}.c-light.run .lb{animation:${loop('sb', 400)}}` +
     `.c-light.run .flag{transform-origin:0 50%;animation:${loop('wave', 800)}}` +
     keys('wave', [[0, 'none'], [400, 'scaleX(.75)']], 800),
   explore:
     `.c-explore.run .it{animation:${loop('fence', 2400)}}` +
-    keys('fence', [[0, 'none'], [1200, UP(1)], [1300, UP(2)], [1600, UP(1)], [1700, 'none']], 2400),
+    keys('fence', [[0, 'none'], [1200, UP(1)], [1400, UP(2)], [1600, UP(1)], [1800, 'none']], 2400),
   other: '',
 }
 
