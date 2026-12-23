@@ -322,7 +322,7 @@ describe('drawing', () => {
     expect((calm.match(/class="tile ln"/g) ?? []).length).toBe(1)
     expect(calm).not.toContain('>Time<')
     expect(rowsOf(calm)).toBe(1)
-    const hot = headerSvg(472, '', totals, 18.5, 91, 'claude')
+    const hot = headerSvg(600, '', totals, 18.5, 91, 'claude')
     expect(hot).toMatch(/class="er" x="[\d.]+" y="[\d.]+" font-size="[\d.]+" font-weight="600">91%</)
     expect(hot).toMatch(/<rect class="er" x="[\d.]+" y="[\d.]+" width="[\d.]+" height="4"/)
     expect(rowsOf(headerSvg(300, '', totals, 18.5, 34, 'claude'))).toBe(2)
@@ -472,18 +472,19 @@ describe('drawing', () => {
       groupBodySvg(344, g, 'claude'),
       phaseHeadSvg(344, { name: 'Read', runs: agents, done: 1, failed: 0, running: 1 }, 'medium', 'claude'),
       plannedSvg(344, { n: 1, title: 'Docs', tier: 'light', after: [] }, 'claude'),
-      toolsSvg(344, [tool({ meta: '12 lines' })], 'medium', 'claude'),
+      toolsSvg(344, [tool({ title: 'src/index.ts', meta: '12 lines' })], 'medium', 'claude'),
     ]
     for (const drawing of drawings) {
       expect(drawing).toMatch(/^<svg xmlns="[^"]+" width="100%" height="\d+">/)
       expect(drawing).not.toContain('viewBox')
       expect(drawing).toContain('<svg x="100%" overflow="visible">')
+      expect(drawing).toMatch(/<svg x="-[\d.]+" width="100%" height="100%">/)
     }
     for (const W of [344, 391, 1_000]) {
       const bar = segmentsOf(groupBodySvg(344, g, 'claude'), W)
       expect(bar.length).toBe(2)
       expect(Math.round(bar[0]?.from ?? -1)).toBe(0)
-      expect(Math.round(bar[1]?.to ?? 0)).toBe(W - 4)
+      expect(Math.round(bar[1]?.to ?? 0)).toBe(W - 6)
     }
   })
 
@@ -508,14 +509,14 @@ describe('drawing', () => {
         const rightAt = out.indexOf('<svg x="100%"')
         const spans = [...out.matchAll(/<text([^>]*y="12"[^>]*)>(.*?)<\/text>/g)].map(m => {
           const text = plain(m[2] ?? '')
-          const x = Number(/ x="(-?[\d.]+)"/.exec(m[1] ?? '')?.[1]) + (rightAt >= 0 && m.index > rightAt ? W - CRAB_W - 4 : 0)
+          const x = Number(/ x="(-?[\d.]+)"/.exec(m[1] ?? '')?.[1]) + (rightAt >= 0 && m.index > rightAt ? W - CRAB_W - 6 : 0)
           const w = textWidth(text, 11)
           return m[1]?.includes('text-anchor="end"') ? { text, from: x - w, to: x } : { text, from: x, to: x + w }
         })
         if (a.status === 'failed') expect(spans.map(s => s.text).join(' ')).toContain('failed')
         spans.sort((p, q) => p.from - q.from)
         for (const [i, s] of spans.entries()) expect(s.from).toBeGreaterThanOrEqual(i ? (spans[i - 1]?.to ?? 0) + 4 : 0)
-        expect(spans.at(-1)?.to ?? 0).toBeLessThanOrEqual(W - CRAB_W - 4)
+        expect(spans.at(-1)?.to ?? 0).toBeLessThanOrEqual(W - CRAB_W - 6)
       }
     }
     expect(rowDetailsSvg(558, run({ type: 'Explore', costUsd: 2.5 }), 'claude')).toContain('ctx ')
@@ -732,7 +733,9 @@ describe('agent history', () => {
   })
 
   test('drawings use the whole width of a wide pane', () => {
-    expect(paneWidth(160)).toBe(1272)
+    expect(paneWidth(160)).toBe(1408)
+    expect(paneWidth(38)).toBeLessThanOrEqual(342)
+    expect(paneWidth(38)).toBeGreaterThan(342 - 9)
     expect(paneWidth(20)).toBe(240)
   })
 

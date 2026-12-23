@@ -25,7 +25,10 @@ const BAR_MAX = 120
 const BAR_SHARE = 0.3
 const PULSE_MS = 1600
 
-export const paneWidth = (bodyColumns: number): number => Math.max(240, Math.min(MAX_PANE_W, (bodyColumns || 40) * 8 - 8))
+const COLUMN_W = 8.8
+const SMALLEST_FONT = 0.85
+
+export const paneWidth = (bodyColumns: number): number => Math.max(240, Math.min(MAX_PANE_W, Math.floor((bodyColumns || 40) * COLUMN_W)))
 export const PLANNED_H = 46
 export const COMPACT_H = 32
 export const STRIP_CELL_W = 34
@@ -46,7 +49,7 @@ const STEP_Y = 31
 const COST_COL = 47
 const CTX_COL = 52
 const ROW_METER = 36
-const ROW_METER_MIN_W = 340
+const ROW_METER_MIN_W = 400
 const SHARES_H = 44
 const SHARE_BAR_H = 6
 const SHARE_GAP = 14
@@ -160,7 +163,7 @@ const keepSprite = (slot: string, value: string): string => {
 const r1 = (n: number): number => Math.round(n * 10) / 10
 
 export const FLUID_W = MAX_PANE_W
-const EDGE = 4
+export const EDGE = 6
 
 type Len = { share: number; px: number }
 
@@ -170,6 +173,8 @@ const span = (x: Len, width: Len): string => `style="x:${calc(x)};width:${calc(w
 
 export const atRight = (inset: number, body: string): string =>
   body ? `<svg x="100%" overflow="visible"><g transform="translate(${-inset} 0)">${body}</g></svg>` : ''
+
+export const leftOf = (inset: number, body: string): string => (body ? `<svg x="${-r1(inset)}" width="100%" height="100%"><g transform="translate(${r1(inset)} 0)">${body}</g></svg>` : '')
 
 export const fluidSvg = (H: number, css: string, body: string): string => {
   const style = (body.includes('<text') ? TEXT_CSS : '') + css
@@ -278,12 +283,12 @@ const sharesOfWidth = (W: number, top: number, shares: readonly ModelShare[]): s
     })
     .join('')
   const more = fit > 0 && fit < shares.length ? `<text class="s" x="${r1(at)}" y="${top + 33}" font-size="11">${moreText(shares.length - fit)}</text>` : ''
-  return ruleAt(top) + bar + legend + more
+  return ruleAt(top) + bar + leftOf(CELL_PAD, legend + more)
 }
 
 export const headerHeight = (W: number, title: string, total: number | null, context: number | null, shares: readonly ModelShare[] = []): number => {
   const count = 2 + (total === null ? 0 : 1) + (context === null ? 0 : 1)
-  return (title ? 28 : 0) + Math.ceil(count / columnsOf(W, count)) * CELL_H + (hasShares(shares) ? SHARES_H : 0) + HEADER_GAP
+  return (title ? 28 : 0) + Math.ceil(count / columnsOf(W * SMALLEST_FONT, count)) * CELL_H + (hasShares(shares) ? SHARES_H : 0) + HEADER_GAP
 }
 
 const valueSize = (value: string, maxW: number): number =>
@@ -336,9 +341,9 @@ export const headerSvg = (
   shares: readonly ModelShare[] = [],
 ): string => {
   const tiles = tilesOf(t, total, context)
-  const cols = columnsOf(W, tiles.length)
+  const cols = columnsOf(W * SMALLEST_FONT, tiles.length)
   const rows = Math.ceil(tiles.length / cols)
-  const cw = W / cols
+  const cw = (W * SMALLEST_FONT) / cols
   const top = title ? 28 : 0
   const hot = context !== null && context >= HOT_CONTEXT
   const card =
@@ -459,9 +464,8 @@ const detailsOf = (textW: number, a: AgentRun, tier: Tier, accent: Tier): string
     failed ? `<tspan class="er">${kindText || metaText ? ' · ' : ''}${failed}</tspan>` : '',
   ].join('')
   return (
-    (hasChip ? chip.body : '') +
-    (words ? `<text x="${r1(x)}" y="12" font-size="11">${words}</text>` : '') +
-    (steps && stepsW > 30 ? `<text class="s" x="0" y="${STEP_Y}" font-size="11">${xml(fitText(steps, 11, stepsW))}</text>` : '') +
+    leftOf(EDGE + stats.width + STAT_GAP / 2, (hasChip ? chip.body : '') + (words ? `<text x="${r1(x)}" y="12" font-size="11">${words}</text>` : '')) +
+    (steps && stepsW > 30 ? leftOf(EDGE + barW, `<text class="s" x="0" y="${STEP_Y}" font-size="11">${xml(fitText(steps, 11, stepsW))}</text>`) : '') +
     atRight(EDGE, stats.body + bar)
   )
 }
@@ -496,7 +500,7 @@ export const rowDetailsSvg = (W: number, a: AgentRun, lookId: Look): string => {
 }
 
 export const plannedSvg = (W: number, pl: Planned, lookId: Look): string => {
-  const textW = W - CRAB_W - 22
+  const textW = W - CRAB_W - EDGE - 18
   const meta = [TIER_EFFORT[pl.tier] ? `${TIER_EFFORT[pl.tier]} ${S.effort}` : '']
   if (pl.after.length) meta.push(`${S.after} ${pl.after.join(', ')}`)
   const key = ['plan', lookId, W, pl.n, pl.title, pl.tier, meta.join(' ')].join(SEP)
@@ -504,10 +508,10 @@ export const plannedSvg = (W: number, pl: Planned, lookId: Look): string => {
   if (hit !== undefined) return hit
   const body =
     crab(4, 7, pl.tier, true, false, CRAB_SCALE) +
-    `<text class="s" x="${CRAB_W}" y="18" font-size="13" font-weight="600">${xml(fitBold(`${pl.n}. ${pl.title}`, 13, textW))}</text>` +
+    leftOf(EDGE + 14, `<text class="s" x="${CRAB_W}" y="18" font-size="13" font-weight="600">${xml(fitBold(`${pl.n}. ${pl.title}`, 13, textW))}</text>`) +
     `<text x="${CRAB_W}" y="34" font-size="11"><tspan class="${tierClass(pl.tier)}">${xml(pl.tier)}</tspan>` +
     `<tspan class="m"> · ${xml(meta.filter(Boolean).join(' · '))}</tspan></text>` +
-    atRight(10, plannedMark(0, 16))
+    atRight(EDGE + 6, plannedMark(0, 16))
   return remember(key, fluidSvg(PLANNED_H, inkCss(paletteOf(lookId), body, PLANNED_INK, ALL_TIERS), body))
 }
 
@@ -639,7 +643,7 @@ export const groupBodySvg = (W: number, g: Group, lookId: Look): string => {
       ? counts.map(([text, isBad], i) => `<tspan class="${isBad ? 'er' : 's'}">${i ? ' · ' : ''}${xml(text)}</tspan>`).join('')
       : `<tspan class="s">${xml(fitText(full, 11, room))}</tspan>`
   const body =
-    `<text x="0" y="12" font-size="11">${line}</text>` +
+    leftOf(EDGE + textWidth(cost, 11) * TEXT_ROOM, `<text x="0" y="12" font-size="11">${line}</text>`) +
     atRight(EDGE, `<text class="m" x="0" y="12" text-anchor="end" font-size="11">${xml(cost)}</text>`) +
     (g.phases.length ? phasedStripOf(textW, 20, g.phases, tierClass(g.tone)) : stripOf({ from: { share: 0, px: 0 }, width: { share: 1, px: -EDGE }, about: textW }, 20, statuses, tierClass(g.tone)))
   return remember(key, fluidSvg(GROUP_BODY_H, inkCss(paletteOf(lookId), body, GROUP_INK, ALL_TIERS), body))
@@ -660,18 +664,17 @@ export const phaseHeadSvg = (W: number, ph: Phase, tone: Tier, lookId: Look): st
   const count = `${ph.done + ph.failed}/${ph.runs.length}`
   const failed = ph.failed ? ` · ${ph.failed} ${S.isFailed}` : ''
   const right = textWidth(`${count}${failed}`, 11) * TEXT_ROOM
-  const nameW = Math.max(0, W - 4 - right - 16)
+  const nameW = Math.max(0, W - EDGE - right - 16)
   const name = fitBold(ph.name, 12, nameW)
   const dotsX = 4 + textWidth(name, 12) * 1.08 + 8
-  const dotsRoom = W - 4 - right - 12 - dotsX
+  const dotsRoom = W - EDGE - right - 12 - dotsX
   const sorted = STRIP_ORDER.flatMap(st => statuses.filter(t => t === st))
   const dots =
     sorted.length * (DOT + DOT_GAP) <= dotsRoom
       ? sorted.map((st, i) => `<rect ${segmentOf(st, tc)} x="${r1(dotsX + i * (DOT + DOT_GAP))}" y="${17 - DOT / 2}" width="${DOT}" height="${DOT}" rx="1.5"/>`).join('')
       : ''
   const body =
-    `<text class="${tc}" x="4" y="21" font-size="12" font-weight="600">${xml(name)}</text>` +
-    dots +
+    leftOf(EDGE + right, `<text class="${tc}" x="4" y="21" font-size="12" font-weight="600">${xml(name)}</text>${dots}`) +
     atRight(EDGE, `<text x="0" y="21" text-anchor="end" font-size="11"><tspan class="s">${xml(count)}</tspan>${failed ? `<tspan class="er">${xml(failed)}</tspan>` : ''}</text>`)
   return remember(key, fluidSvg(PHASE_H, inkCss(paletteOf(lookId), body, GROUP_INK, ALL_TIERS), body))
 }

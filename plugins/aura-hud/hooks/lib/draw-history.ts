@@ -1,6 +1,6 @@
 import type { Look, Tier } from '../../types'
 
-import { atRight, fluidSvg, LIVE } from './draw-pane'
+import { atRight, EDGE, fluidSvg, leftOf, LIVE } from './draw-pane'
 import { BOLD_EM, capText, fitBold, fitMono, fitText, textWidth, xml } from './format'
 import type { ToolItem } from './history'
 import { inkCss, paletteOf, tierClass } from './palette'
@@ -16,8 +16,6 @@ const META_SIZE = 11
 const MAX_NAME_W = 70
 const WIDE_NAME_W = 160
 const RAIL_X = 6
-const EDGE = 6
-const RIGHT_EDGE = 4
 const NAME_X = 18
 const MONO = ".mono{font-family:ui-monospace,'SF Mono',SFMono-Regular,Menlo,monospace}"
 const TOOL_INK: readonly InkClass[] = ['t', 's', 'm', 'ln', 'er', 'go']
@@ -77,8 +75,8 @@ const rightOf = (it: ToolItem, y: number): { svg: string; width: number } => {
   if (!parts.length) return { svg: '', width: 0 }
   const text = words.join('  ·  ')
   return {
-    svg: atRight(RIGHT_EDGE, `<text x="0" y="${y}" text-anchor="end" font-size="${META_SIZE}">${parts.join('<tspan class="m">  ·  </tspan>')}</text>`),
-    width: textWidth(text, META_SIZE) + 10 + RIGHT_EDGE,
+    svg: atRight(EDGE, `<text x="0" y="${y}" text-anchor="end" font-size="${META_SIZE}">${parts.join('<tspan class="m">  ·  </tspan>')}</text>`),
+    width: textWidth(text, META_SIZE) + 10,
   }
 }
 
@@ -119,7 +117,7 @@ export const toolsSvg = (W: number, items: readonly ToolItem[], tier: Tier, look
       dotOf(it, mid, tier) +
       `<text class="${it.state === 'error' ? 'er' : 't'}" x="${NAME_X}" y="${mid + 4.5}" font-size="${NAME_SIZE}" font-weight="600">${xml(fitBold(it.tool, NAME_SIZE, ownNameW))}</text>` +
       (it.title
-        ? `<text class="${titleClass}" x="${x}" y="${mid + 4}" font-size="${titleSize}">${xml(fitLine(it.title, it.isCode, titleSize, titleW))}</text>`
+        ? leftOf(right.width + EDGE, `<text class="${titleClass}" x="${x}" y="${mid + 4}" font-size="${titleSize}">${xml(fitLine(it.title, it.isCode, titleSize, titleW))}</text>`)
         : '') +
       right.svg +
       lines.join('')
