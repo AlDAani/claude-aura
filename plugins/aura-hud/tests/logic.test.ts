@@ -57,6 +57,30 @@ const run = (over: Partial<AgentRun>): AgentRun => ({
   ...over,
 })
 
+const tool = (over: Partial<ToolItem>): ToolItem => ({
+  kind: 'tool',
+  tool: 'Read',
+  title: '',
+  isCode: true,
+  detail: '',
+  outcome: '',
+  meta: '',
+  plus: 0,
+  minus: 0,
+  state: 'ok',
+  error: '',
+  count: 1,
+  ...over,
+})
+
+const segmentsOf = (drawing: string, W: number): { from: number; to: number }[] => {
+  const px = (share?: string, sign?: string, n?: string): number => (Number(share) * W) / 100 + (sign === '-' ? -1 : 1) * Number(n)
+  return [...drawing.matchAll(/x:calc\(([\d.]+)% ([+-]) ([\d.]+)px\);width:calc\(([\d.]+)% ([+-]) ([\d.]+)px\)/g)].map(m => {
+    const from = px(m[1], m[2], m[3])
+    return { from, to: from + px(m[4], m[5], m[6]) }
+  })
+}
+
 const cents = (usd: number): number => Math.round(usd * 1e7)
 
 describe('prices and context windows', () => {
@@ -308,9 +332,9 @@ describe('drawing', () => {
     const totals = { cost: 5.16, tokens: 14_500_000 }
     for (const W of [240, 359, 360, 600]) {
       const svg = headerSvg(W, 'Aura flow', totals, 12_345.67, null, 'claude')
-      const values = [...svg.matchAll(/x="([\d.]+)" y="([\d.]+)" font-size="([\d.]+)" font-weight="600">([^<]+)</g)]
-        .slice(1)
-        .map(([, x, y, size, value]) => ({ x: Number(x), y: Number(y), size: Number(size), value: value ?? '' }))
+      const values = [...svg.matchAll(/<svg x="([\d.]+)%" overflow="visible">(?:(?!<\/svg>).)*?<text class="t" x="12" y="([\d.]+)" font-size="([\d.]+)" font-weight="600">([^<]+)</g)].map(
+        ([, share, y, size, value]) => ({ x: (Number(share) * W) / 100 + 12, y: Number(y), size: Number(size), value: value ?? '' }),
+      )
       expect(values.length).toBe(3)
       for (const cell of values) {
         const next = values.filter(o => o.y === cell.y && o.x > cell.x).map(o => o.x)
@@ -361,7 +385,7 @@ describe('drawing', () => {
 
   test('a bar shows real progress only', () => {
     const stepped = rowDetailsSvg(558, run({ stepDone: 2, stepTotal: 5 }), 'claude')
-    expect(stepped).toMatch(/<rect class="tc" x="[\d.]+" y="26" width="/)
+    expect(stepped).toMatch(/<rect class="tc" x="-[\d.]+" y="26" width="/)
     expect(rowHeightOf(run({ stepDone: 2, stepTotal: 5 }))).toBe(ROW_H)
     const working = rowDetailsSvg(558, run({ type: 'general-purpose' }), 'claude')
     expect(working).not.toContain('y="26"')
@@ -436,6 +460,33 @@ describe('drawing', () => {
     expect(rowCrabSvg(hidden, 'claude', 60_000)).toContain(phaseOf(60_000))
   })
 
+  test('full-width drawings stretch to the pane instead of a guessed width', () => {
+    const totals = { cost: 5, tokens: 1_000 }
+    const shares = sharesOf([run({ id: 'a', costUsd: 3 }), run({ id: 'b', model: 'claude-haiku-5-5', costUsd: 1 })])
+    const agents = [run({ id: 'a', workflow: 'w9' }), run({ id: 'b', workflow: 'w9', status: 'done', endedAt: 5_000 })]
+    const g = groupsOf(agents, []).get('w9')
+    if (!g) throw new Error('no group')
+    const drawings = [
+      headerSvg(344, '', totals, 5, 20, 'claude', shares),
+      rowDetailsSvg(344, run({ stepDone: 1, stepTotal: 3 }), 'claude'),
+      groupBodySvg(344, g, 'claude'),
+      phaseHeadSvg(344, { name: 'Read', runs: agents, done: 1, failed: 0, running: 1 }, 'medium', 'claude'),
+      plannedSvg(344, { n: 1, title: 'Docs', tier: 'light', after: [] }, 'claude'),
+      toolsSvg(344, [tool({ meta: '12 lines' })], 'medium', 'claude'),
+    ]
+    for (const drawing of drawings) {
+      expect(drawing).toMatch(/^<svg xmlns="[^"]+" width="100%" height="\d+">/)
+      expect(drawing).not.toContain('viewBox')
+      expect(drawing).toContain('<svg x="100%" overflow="visible">')
+    }
+    for (const W of [344, 391, 1_000]) {
+      const bar = segmentsOf(groupBodySvg(344, g, 'claude'), W)
+      expect(bar.length).toBe(2)
+      expect(Math.round(bar[0]?.from ?? -1)).toBe(0)
+      expect(Math.round(bar[1]?.to ?? 0)).toBe(W - 4)
+    }
+  })
+
   test('costs keep two decimals below $100 and whole dollars from there', () => {
     expect(fmtCost(0)).toBe('$0.00')
     expect(fmtCost(12.5)).toBe('$12.50')
@@ -454,9 +505,10 @@ describe('drawing', () => {
         run({ type: 'исследование-рынка', status: 'failed', endedAt: 5_000, costUsd: 3.5 }),
       ]) {
         const out = rowDetailsSvg(W - CRAB_W, a, 'claude')
+        const rightAt = out.indexOf('<svg x="100%"')
         const spans = [...out.matchAll(/<text([^>]*y="12"[^>]*)>(.*?)<\/text>/g)].map(m => {
           const text = plain(m[2] ?? '')
-          const x = Number(/ x="([\d.]+)"/.exec(m[1] ?? '')?.[1])
+          const x = Number(/ x="(-?[\d.]+)"/.exec(m[1] ?? '')?.[1]) + (rightAt >= 0 && m.index > rightAt ? W - CRAB_W - 4 : 0)
           const w = textWidth(text, 11)
           return m[1]?.includes('text-anchor="end"') ? { text, from: x - w, to: x } : { text, from: x, to: x + w }
         })
@@ -582,22 +634,6 @@ describe('agent history', () => {
     { role: 'assistant', text: 'Done: the form validates again.', toolUses: [] },
   ]
 
-  const tool = (over: Partial<ToolItem>): ToolItem => ({
-    kind: 'tool',
-    tool: 'Read',
-    title: '',
-    isCode: true,
-    detail: '',
-    outcome: '',
-    meta: '',
-    plus: 0,
-    minus: 0,
-    state: 'ok',
-    error: '',
-    count: 1,
-    ...over,
-  })
-
   test('the brief, the replies and each tool call read in order', () => {
     const h = historyOf(messages, 100)
     expect(h.brief).toBe('Fix the login form\nKeep the API as is.')
@@ -684,6 +720,7 @@ describe('agent history', () => {
     expect(svg).toContain('<tspan class="go">+17</tspan> <tspan class="er">−11</tspan>')
     expect(svg).toContain('↳ TC_DONE')
     expect(svg).toContain('class="live tm"')
+    for (const name of ['Bash', 'Read', 'Edit']) expect(svg).toContain(`>${name}</text>`)
     const decode = (text: string) => text.replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&')
     for (const [, x, size, text] of svg.matchAll(/class="(?:s|m) mono" x="([\d.]+)" y="[\d.]+" font-size="([\d.]+)">([^<]+)</g)) {
       expect([...decode(text ?? '')].length * Number(size) * 0.62).toBeLessThanOrEqual(W - Number(x) - 6 + 0.01)
@@ -850,7 +887,8 @@ describe('workflows', () => {
       '(1a) Does it count',
     ])
     const head = groupBodySvg(340, g, 'claude')
-    expect([...head.matchAll(/translate\(([\d.]+) 0\)/g)].map(m => Number(m[1]))).toHaveLength(2)
+    const bar = segmentsOf(head, 340)
+    expect(bar.slice(1).map((one, n) => Math.round(one.from - (bar[n]?.to ?? 0)))).toEqual([2, 8, 2])
     const phaseHead = phaseHeadSvg(300, only(g.phases[1]), g.tone, 'claude')
     expect(phaseHead).toContain('>Verify</text>')
     expect(phaseHead).toContain('2/2')

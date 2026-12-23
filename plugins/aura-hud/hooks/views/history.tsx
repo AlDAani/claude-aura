@@ -3,13 +3,12 @@ import type { Elements, RenderSurface } from 'claude-code'
 import type { AgentRun, Look } from '../../types'
 
 import { toolsAlt, toolsHeight, toolsSvg } from '../lib/draw-history'
-import { bodyHeightOf, CRAB_W, nextPaint, paneWidth, rowCrabSvg, rowDetailsSvg, rowHeightOf } from '../lib/draw-pane'
-import { fitText } from '../lib/format'
+import { bodyHeightOf, CRAB_W, FLUID_W, nextPaint, paneWidth, rowCrabSvg, rowDetailsSvg, rowHeightOf } from '../lib/draw-pane'
 import { firstLine } from '../lib/history'
 import type { Block, History, ToolItem, ToolState } from '../lib/history'
 import { kindOf, tierOf } from '../lib/runs'
 import { plural, S } from '../lib/strings'
-import { modelLine, rowAlt, stateWord, TITLE_SIZE } from './pane'
+import { modelLine, rowAlt, stateWord } from './pane'
 
 export type HistoryView = {
   surface: RenderSurface
@@ -79,7 +78,7 @@ export const historyTree = (ui: Elements[RenderSurface], v: HistoryView, act: Hi
     if (b.kind === 'tools') {
       if (svgUi) {
         const { Svg } = svgUi
-        return <Svg key={`b${n}`} source={toolsSvg(W, b.items, tier, v.look)} alt={toolsAlt(b.items)} width={W} height={toolsHeight(b.items)} />
+        return <Svg key={`b${n}`} source={toolsSvg(W, b.items, tier, v.look)} alt={toolsAlt(b.items)} width={FLUID_W} height={toolsHeight(b.items)} />
       }
       return (
         <Box key={`b${n}`} flexDirection="column">
@@ -98,10 +97,14 @@ export const historyTree = (ui: Elements[RenderSurface], v: HistoryView, act: Hi
 
   const header = svgUi ? (
     <Box flexDirection="row">
-      <svgUi.Svg source={rowCrabSvg(a, v.look, v.at, 'history')} alt={`${tier} crab`} width={CRAB_W} height={rowHeightOf(a)} />
-      <Box flexDirection="column" flexGrow={1}>
-        <Text bold>{fitText(a.description || a.type, TITLE_SIZE, W - CRAB_W - 8)}</Text>
-        <svgUi.Svg source={rowDetailsSvg(W - CRAB_W, a, v.look)} alt={rowAlt(a)} width={W - CRAB_W} height={bodyHeightOf(a)} />
+      <Box flexShrink={0}>
+        <svgUi.Svg source={rowCrabSvg(a, v.look, v.at, 'history')} alt={`${tier} crab`} width={CRAB_W} height={rowHeightOf(a)} />
+      </Box>
+      <Box flexDirection="column" flexGrow={1} width={0}>
+        <Text bold wrap="truncate-end">
+          {a.description || a.type}
+        </Text>
+        <svgUi.Svg source={rowDetailsSvg(W - CRAB_W, a, v.look)} alt={rowAlt(a)} width={FLUID_W} height={bodyHeightOf(a)} />
       </Box>
     </Box>
   ) : (

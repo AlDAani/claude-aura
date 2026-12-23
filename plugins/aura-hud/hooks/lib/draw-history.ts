@@ -1,7 +1,7 @@
 import type { Look, Tier } from '../../types'
 
-import { LIVE, svg } from './draw-pane'
-import { capText, fitBold, fitMono, fitText, textWidth, xml } from './format'
+import { atRight, fluidSvg, LIVE } from './draw-pane'
+import { BOLD_EM, capText, fitBold, fitMono, fitText, textWidth, xml } from './format'
 import type { ToolItem } from './history'
 import { inkCss, paletteOf, tierClass } from './palette'
 import type { InkClass } from './palette'
@@ -17,6 +17,7 @@ const MAX_NAME_W = 70
 const WIDE_NAME_W = 160
 const RAIL_X = 6
 const EDGE = 6
+const RIGHT_EDGE = 4
 const NAME_X = 18
 const MONO = ".mono{font-family:ui-monospace,'SF Mono',SFMono-Regular,Menlo,monospace}"
 const TOOL_INK: readonly InkClass[] = ['t', 's', 'm', 'ln', 'er', 'go']
@@ -58,7 +59,7 @@ const dotOf = (it: ToolItem, mid: number, tier: Tier): string => {
   return `<circle class="m" cx="${RAIL_X}" cy="${mid}" r="2.5"/>`
 }
 
-const rightOf = (it: ToolItem, W: number, y: number): { svg: string; width: number } => {
+const rightOf = (it: ToolItem, y: number): { svg: string; width: number } => {
   const parts: string[] = []
   const words: string[] = []
   if (it.plus || it.minus) {
@@ -76,10 +77,12 @@ const rightOf = (it: ToolItem, W: number, y: number): { svg: string; width: numb
   if (!parts.length) return { svg: '', width: 0 }
   const text = words.join('  ·  ')
   return {
-    svg: `<text x="${W}" y="${y}" text-anchor="end" font-size="${META_SIZE}">${parts.join('<tspan class="m">  ·  </tspan>')}</text>`,
-    width: textWidth(text, META_SIZE) + 10,
+    svg: atRight(RIGHT_EDGE, `<text x="0" y="${y}" text-anchor="end" font-size="${META_SIZE}">${parts.join('<tspan class="m">  ·  </tspan>')}</text>`),
+    width: textWidth(text, META_SIZE) + 10 + RIGHT_EDGE,
   }
 }
+
+const nameWidth = (it: ToolItem): number => textWidth(it.tool, NAME_SIZE) * BOLD_EM + 0.01
 
 const fitLine = (text: string, isCode: boolean, size: number, width: number): string =>
   isCode ? fitMono(text, size, width) : fitText(text, size, width)
@@ -89,15 +92,15 @@ export const toolsSvg = (W: number, items: readonly ToolItem[], tier: Tier, look
   const hit = memo.get(items)?.get(key)
   if (hit !== undefined) return hit
 
-  const nameW = Math.min(MAX_NAME_W, Math.max(0, ...items.map(it => textWidth(it.tool, NAME_SIZE))))
+  const nameW = Math.min(MAX_NAME_W, Math.max(0, ...items.map(nameWidth)))
   const columnX = NAME_X + nameW + 10
   const H = toolsHeight(items)
   let y = 2
   const rows = items.map(it => {
     const mid = y + ROW / 2
-    const ownNameW = Math.min(WIDE_NAME_W, textWidth(it.tool, NAME_SIZE))
+    const ownNameW = Math.min(WIDE_NAME_W, nameWidth(it))
     const x = Math.max(columnX, NAME_X + ownNameW + 10)
-    const right = rightOf(it, W, mid + 4)
+    const right = rightOf(it, mid + 4)
     const titleW = W - x - right.width - EDGE
     const lines: string[] = []
     let lineY = y + ROW + 9
@@ -125,7 +128,7 @@ export const toolsSvg = (W: number, items: readonly ToolItem[], tier: Tier, look
   })
   const body = `<line class="ln" x1="${RAIL_X}" y1="0" x2="${RAIL_X}" y2="${H}"/>` + rows.join('')
   const css = inkCss(paletteOf(lookId), body, TOOL_INK, [tier]) + (body.includes(' mono') ? MONO : '') + (items.some(it => it.state === 'running') ? LIVE : '')
-  const out = svg(W, H, css, body)
+  const out = fluidSvg(H, css, body)
   const byKey = memo.get(items) ?? new Map<string, string>()
   byKey.set(key, out)
   memo.set(items, byKey)

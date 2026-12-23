@@ -8,6 +8,7 @@ import {
   bodyHeightOf,
   COMPACT_H,
   CRAB_W,
+  FLUID_W,
   GROUP_BODY_H,
   GROUP_H,
   groupBodySvg,
@@ -35,7 +36,7 @@ import {
   stripLayout,
   TIER_EFFORT,
 } from '../lib/draw-pane'
-import { fitText, fmtCost, fmtSpan, fmtTokens, fmtUsd, textBar } from '../lib/format'
+import { fmtCost, fmtSpan, fmtTokens, fmtUsd, textBar } from '../lib/format'
 import { modelName } from '../lib/model'
 import { isFolded } from '../lib/panel'
 import type { SectionKey } from '../lib/panel'
@@ -57,7 +58,6 @@ const OPEN = ' ▾'
 const SHUT = ' ▸'
 const SECTION_GLYPH: Readonly<Record<SectionKey, string>> = { running: '●', finished: '✓', planned: '◷' }
 const STRIP_GLYPHS = 30
-export const TITLE_SIZE = 16
 
 type Chrome = { iconOf: (key: SectionKey) => RenderChildren }
 
@@ -222,23 +222,25 @@ export const paneTree = (ui: Elements[RenderSurface], v: PaneView, act: PaneActi
       const agentId = a.agentId
       return (
         <Box key={`row-${a.id}`} flexDirection="row" hover={agentId ? { backgroundColor: HOVER_TINT } : undefined}>
-          <Svg source={rowCrabSvg(a, lookId, at)} alt={`${tierOf(a.type)} crab, ${stateWord(a.status)}`} width={CRAB_W} height={rowHeightOf(a)} />
-          <Box flexDirection="column" flexGrow={1} paddingTop="xs">
+          <Box flexShrink={0}>
+            <Svg source={rowCrabSvg(a, lookId, at)} alt={`${tierOf(a.type)} crab, ${stateWord(a.status)}`} width={CRAB_W} height={rowHeightOf(a)} />
+          </Box>
+          <Box flexDirection="column" flexGrow={1} width={0} paddingTop="xs">
             <Box flexDirection="row" alignItems="center">
-              <Box flexDirection="row" flexGrow={1}>
+              <Box flexDirection="row" flexGrow={1} width={0}>
                 <Text bold wrap="truncate-end">
-                  {fitText(name, TITLE_SIZE, bodyW - OPEN_W * 8 - 8)}
+                  {name}
                 </Text>
               </Box>
               {agentId ? (
-                <Box flexDirection="row" width={OPEN_W} justifyContent="center">
+                <Box flexDirection="row" flexShrink={0} width={OPEN_W} justifyContent="flex-end" paddingRight="xs">
                   <Text dimColor hover={{ color: tierHex(palette, accentOfRun(a)), dimColor: false, bold: true }}>
                     {OPEN_GLYPH}
                   </Text>
                 </Box>
               ) : null}
             </Box>
-            <Svg source={rowDetailsSvg(bodyW, a, lookId)} alt={rowAlt(a)} width={bodyW} height={bodyHeightOf(a)} />
+            <Svg source={rowDetailsSvg(bodyW, a, lookId)} alt={rowAlt(a)} width={FLUID_W} height={bodyHeightOf(a)} />
           </Box>
           {agentId ? wholeRow(`open-${a.id}`, name, width, () => act.openRun(a.id)) : null}
         </Box>
@@ -256,7 +258,7 @@ export const paneTree = (ui: Elements[RenderSurface], v: PaneView, act: PaneActi
             <Svg
               source={phaseHeadSvg(W - RAIL_W, l.phase, g.tone, lookId)}
               alt={`${l.phase.name}: ${l.phase.done + l.phase.failed} of ${l.phase.runs.length} ${plural(l.phase.runs.length, 'agent', 'agents')} finished`}
-              width={W - RAIL_W}
+              width={FLUID_W}
               height={PHASE_H}
             />
           </Box>
@@ -267,25 +269,33 @@ export const paneTree = (ui: Elements[RenderSurface], v: PaneView, act: PaneActi
       return (
         <Box key={`wf-${g.id}`} flexDirection="column">
           <Box key={`wf-head-${g.id}`} flexDirection="row" hover={{ backgroundColor: HOVER_TINT }}>
-            <Svg source={groupIconSvg(g.tone, rows.length > 0, lookId)} alt={S.workflowWord} width={CRAB_W} height={GROUP_H} />
-            <Box flexDirection="column" flexGrow={1} paddingTop="xs">
-              <Text>
-                <Text bold>{fitText(g.name, TITLE_SIZE, bodyW - 24)}</Text>
-                <Text dimColor>{isOpen ? OPEN : SHUT}</Text>
-              </Text>
-              <Svg source={groupBodySvg(bodyW, g, lookId)} alt={groupAlt(g)} width={bodyW} height={GROUP_BODY_H} />
+            <Box flexShrink={0}>
+              <Svg source={groupIconSvg(g.tone, rows.length > 0, lookId)} alt={S.workflowWord} width={CRAB_W} height={GROUP_H} />
+            </Box>
+            <Box flexDirection="column" flexGrow={1} width={0} paddingTop="xs">
+              <Box flexDirection="row" alignItems="center" gap="xs">
+                <Text bold wrap="truncate-end">
+                  {g.name}
+                </Text>
+                <Box flexShrink={0}>
+                  <Text dimColor>{(isOpen ? OPEN : SHUT).trim()}</Text>
+                </Box>
+              </Box>
+              <Svg source={groupBodySvg(bodyW, g, lookId)} alt={groupAlt(g)} width={FLUID_W} height={GROUP_BODY_H} />
             </Box>
             {wholeRow(`fold-${g.id}`, g.name, W, () => act.toggleGroup(g.id, isOpen))}
           </Box>
           {rows.length > 0 && (
             <Box flexDirection="row">
-              <Svg
-                source={railSvg(rail.height, rail.end, g.tone, lookId)}
-                alt={`${rows.length} ${plural(rows.length, 'agent', 'agents')} of ${g.name}`}
-                width={RAIL_W}
-                height={rail.height}
-              />
-              <Box flexDirection="column" flexGrow={1}>
+              <Box flexShrink={0}>
+                <Svg
+                  source={railSvg(rail.height, rail.end, g.tone, lookId)}
+                  alt={`${rows.length} ${plural(rows.length, 'agent', 'agents')} of ${g.name}`}
+                  width={RAIL_W}
+                  height={rail.height}
+                />
+              </Box>
+              <Box flexDirection="column" flexGrow={1} width={0}>
                 {lines.map(lineOf)}
               </Box>
             </Box>
@@ -301,7 +311,7 @@ export const paneTree = (ui: Elements[RenderSurface], v: PaneView, act: PaneActi
           key={`plan-${pl.n}`}
           source={plannedSvg(W, pl, lookId)}
           alt={`${pl.n}. ${pl.title}: ${pl.tier}, ${S.isPlanned}`}
-          width={W}
+          width={FLUID_W}
           height={PLANNED_H}
         />
       ) : null
@@ -358,7 +368,7 @@ export const paneTree = (ui: Elements[RenderSurface], v: PaneView, act: PaneActi
         <Svg
           source={headerSvg(W, '', t, v.total, v.context, lookId, shares)}
           alt={title ? `${title}: ${summary}` : summary}
-          width={W}
+          width={FLUID_W}
           height={headerHeight(W, '', v.total, v.context, shares)}
         />
         {body(itemOf, plannedOne, {

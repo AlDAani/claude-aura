@@ -85,7 +85,7 @@ const HOT_CONTEXT = 80
 export const LIVE = '.live{animation:p 1.6s ease-in-out infinite}@keyframes p{50%{opacity:.3}}@media (prefers-reduced-motion: reduce){.live{animation:none}}'
 const SEP = '\u0001'
 const CACHE_LIMIT = 400
-const HEADER_INK: readonly InkClass[] = ['t', 's', 'tile', 'ln', 'k', 'er']
+const HEADER_INK: readonly InkClass[] = ['t', 's', 'tile', 'ln', 'lf', 'k', 'er']
 const ROW_INK: readonly InkClass[] = ['t', 's', 'm', 'k', 'er']
 const PLANNED_INK: readonly InkClass[] = ['s', 'm', 'id']
 const BADGE_INK: readonly InkClass[] = ['go', 'er', 's']
@@ -157,6 +157,25 @@ const keepSprite = (slot: string, value: string): string => {
   return value
 }
 
+const r1 = (n: number): number => Math.round(n * 10) / 10
+
+export const FLUID_W = MAX_PANE_W
+const EDGE = 4
+
+type Len = { share: number; px: number }
+
+const calc = ({ share, px }: Len): string => `calc(${+(share * 100).toFixed(3)}% ${px < 0 ? '-' : '+'} ${r1(Math.abs(px))}px)`
+
+const span = (x: Len, width: Len): string => `style="x:${calc(x)};width:${calc(width)}"`
+
+export const atRight = (inset: number, body: string): string =>
+  body ? `<svg x="100%" overflow="visible"><g transform="translate(${-inset} 0)">${body}</g></svg>` : ''
+
+export const fluidSvg = (H: number, css: string, body: string): string => {
+  const style = (body.includes('<text') ? TEXT_CSS : '') + css
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="${H}">${style ? `<style>${style}</style>` : ''}${body}</svg>`
+}
+
 export const svg = (W: number, H: number, css: string, body: string): string => {
   const style = (body.includes('<text') ? TEXT_CSS : '') + css
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">${style ? `<style>${style}</style>` : ''}${body}</svg>`
@@ -214,6 +233,8 @@ const columnsOf = (W: number, count: number): number => {
   return count <= fits ? count : Math.max(2, Math.min(fits, Math.ceil(count / 2)))
 }
 
+const ruleAt = (y: number): string => `<rect class="lf" ${span({ share: 0, px: CELL_PAD }, { share: 1, px: -CELL_PAD * 2 })} y="${y - 0.5}" height="1"/>`
+
 const hasShares = (shares: readonly ModelShare[]): boolean => shares.length > 1
 
 const sharesOfWidth = (W: number, top: number, shares: readonly ModelShare[]): string => {
@@ -228,12 +249,14 @@ const sharesOfWidth = (W: number, top: number, shares: readonly ModelShare[]): s
   const room = inner - SEGMENT_GAP * (shares.length - 1)
   const widths = shares.map(sh => Math.max(SEGMENT_MIN, (room * sh.cost) / sum))
   const scale = room / widths.reduce((n, w) => n + w, 0)
-  let x = CELL_PAD
+  const fixed = CELL_PAD * 2 + SEGMENT_GAP * (shares.length - 1)
+  let before = 0
   const bar = widths
     .map((w, i) => {
-      const part = `<rect ${inks[i]} x="${r1(x)}" y="${top + 10}" width="${r1(w * scale)}" height="${SHARE_BAR_H}" rx="${r1(Math.min(SHARE_BAR_H, w * scale) / 2)}"/>`
-      x += w * scale + SEGMENT_GAP
-      return part
+      const share = (w * scale) / room
+      const x = { share: before, px: CELL_PAD - before * fixed + i * SEGMENT_GAP }
+      before += share
+      return `<rect ${inks[i]} ${span(x, { share, px: -share * fixed })} y="${top + 10}" height="${SHARE_BAR_H}" rx="${r1(Math.min(SHARE_BAR_H, w * scale) / 2)}"/>`
     })
     .join('')
   const costs = shares.map(sh => `≈${fmtCost(sh.cost)}`)
@@ -255,7 +278,7 @@ const sharesOfWidth = (W: number, top: number, shares: readonly ModelShare[]): s
     })
     .join('')
   const more = fit > 0 && fit < shares.length ? `<text class="s" x="${r1(at)}" y="${top + 33}" font-size="11">${moreText(shares.length - fit)}</text>` : ''
-  return `<line class="ln" x1="${CELL_PAD}" y1="${top}" x2="${W - CELL_PAD}" y2="${top}"/>` + bar + legend + more
+  return ruleAt(top) + bar + legend + more
 }
 
 export const headerHeight = (W: number, title: string, total: number | null, context: number | null, shares: readonly ModelShare[] = []): number => {
@@ -319,26 +342,28 @@ export const headerSvg = (
   const top = title ? 28 : 0
   const hot = context !== null && context >= HOT_CONTEXT
   const card =
-    `<rect class="tile ln" x=".5" y="${top + 0.5}" width="${W - 1}" height="${rows * CELL_H + (hasShares(shares) ? SHARES_H : 0) - 1}" rx="12"/>` +
-    Array.from({ length: rows - 1 }, (_, r) => `<line class="ln" x1="${CELL_PAD}" y1="${top + (r + 1) * CELL_H}" x2="${W - CELL_PAD}" y2="${top + (r + 1) * CELL_H}"/>`).join('')
+    `<rect class="tile ln" ${span({ share: 0, px: 0.5 }, { share: 1, px: -1 })} y="${top + 0.5}" height="${rows * CELL_H + (hasShares(shares) ? SHARES_H : 0) - 1}" rx="12"/>` +
+    Array.from({ length: rows - 1 }, (_, r) => ruleAt(top + (r + 1) * CELL_H)).join('')
   const cell = ([name, value]: readonly [string, string], i: number): string => {
-    const x = r1((i % cols) * cw)
+    const col = i % cols
     const y = top + Math.floor(i / cols) * CELL_H
     const room = cw - CELL_PAD * 2
     const size = valueSize(value, room)
     const isContext = name === S.context && context !== null
     const meterW = r1(Math.min(METER_MAX, room * 0.45))
-    const meterX = r1(x + cw - CELL_PAD - meterW)
-    const meter =
-      isContext && textWidth(value, size) * TEXT_ROOM + 10 + meterW <= room && meterW >= METER_MIN
-        ? `<rect class="k" x="${meterX}" y="${y + 34}" width="${meterW}" height="4" rx="2"/>` +
-          `<rect class="${hot ? 'er' : tierClass('heavy')}" x="${meterX}" y="${y + 34}" width="${r1(Math.max(4, (meterW * Math.min(100, context ?? 0)) / 100))}" height="4" rx="2"/>`
-        : ''
-    const divider = i % cols ? `<line class="ln" x1="${x}" y1="${y + 12}" x2="${x}" y2="${y + CELL_H - 12}"/>` : ''
+    const at = (n: number): string => `${+((n * 100) / cols).toFixed(3)}%`
+    const hasMeter = isContext && textWidth(value, size) * TEXT_ROOM + 10 + meterW <= room && meterW >= METER_MIN
+    const meter = hasMeter
+      ? `<svg x="${at(col + 1)}" overflow="visible"><g transform="translate(${r1(-CELL_PAD - meterW)} 0)">` +
+        `<rect class="k" x="0" y="${y + 34}" width="${meterW}" height="4" rx="2"/>` +
+        `<rect class="${hot ? 'er' : tierClass('heavy')}" x="0" y="${y + 34}" width="${r1(Math.max(4, (meterW * Math.min(100, context ?? 0)) / 100))}" height="4" rx="2"/></g></svg>`
+      : ''
+    const divider = col ? `<line class="ln" x1="0" y1="${y + 12}" x2="0" y2="${y + CELL_H - 12}"/>` : ''
     return (
+      `<svg x="${at(col)}" overflow="visible">` +
       divider +
-      `<text class="s" x="${x + CELL_PAD}" y="${y + 20}" font-size="11">${xml(fitText(name, 11, room))}</text>` +
-      `<text class="${isContext && hot ? 'er' : 't'}" x="${x + CELL_PAD}" y="${y + 41}" font-size="${size}" font-weight="600">${xml(value)}</text>` +
+      `<text class="s" x="${CELL_PAD}" y="${y + 20}" font-size="11">${xml(fitText(name, 11, room))}</text>` +
+      `<text class="${isContext && hot ? 'er' : 't'}" x="${CELL_PAD}" y="${y + 41}" font-size="${size}" font-weight="600">${xml(value)}</text></svg>` +
       meter
     )
   }
@@ -346,7 +371,7 @@ export const headerSvg = (
     ? `<text class="t" x="0" y="15" font-size="14" font-weight="600">${xml(fitBold(title, 14, W))}</text>`
     : ''
   const body = head + card + tiles.map(cell).join('') + (hasShares(shares) ? sharesOfWidth(W, top + rows * CELL_H, shares) : '')
-  return svg(W, headerHeight(W, title, total, context, shares), inkCss(paletteOf(lookId), body, HEADER_INK, ALL_TIERS), body)
+  return fluidSvg(headerHeight(W, title, total, context, shares), inkCss(paletteOf(lookId), body, HEADER_INK, ALL_TIERS), body)
 }
 
 const hasBar = (a: AgentRun): boolean => a.status === 'running' && progressOf(a) !== null
@@ -381,10 +406,10 @@ const statsOf = (textW: number, a: AgentRun): { width: number; body: string }[] 
   const ctxText = `${S.ctx} ${ctx}%`
   const isHot = ctx >= HOT_CONTEXT
   const costW = textWidth(cost, 11) * TEXT_ROOM
-  const costBody = `<text class="s" x="${textW}" y="12" text-anchor="end" font-size="11" font-weight="500">${xml(cost)}</text>`
+  const costBody = `<text class="s" x="0" y="12" text-anchor="end" font-size="11" font-weight="500">${xml(cost)}</text>`
   const isWide = textW >= ROW_METER_MIN_W
   const costCol = isWide ? Math.max(COST_COL, costW) : costW
-  const ctxX = r1(textW - costCol - STAT_GAP)
+  const ctxX = r1(-costCol - STAT_GAP)
   const ctxW = textWidth(ctxText, 11) * TEXT_ROOM
   const ctxCol = isWide ? Math.max(CTX_COL, ctxW) : ctxW
   const ctxBody = `<text class="${isHot ? 'er' : 'm'}" x="${ctxX}" y="12" text-anchor="end" font-size="11">${xml(ctxText)}</text>`
@@ -409,12 +434,11 @@ const detailsOf = (textW: number, a: AgentRun, tier: Tier, accent: Tier): string
   const steps = showsSteps(a) ? `${a.stepDone ?? 0}/${a.stepTotal}${a.stepNote ? ' · ' + a.stepNote : ''}` : ''
   const barW = progress === null ? 0 : Math.round(Math.min(BAR_MAX, textW * BAR_SHARE))
   const stepsW = Math.max(0, textW - barW - (barW ? 12 : 0))
-  const barX = textW - barW
   const bar =
     progress === null
       ? ''
-      : `<rect class="k" x="${barX}" y="${STEP_Y - 5}" width="${barW}" height="4" rx="2"/>` +
-        `<rect class="${tierClass(accent)}" x="${barX}" y="${STEP_Y - 5}" width="${Math.max(2, Math.round(barW * progress))}" height="4" rx="2"/>`
+      : `<rect class="k" x="${-barW}" y="${STEP_Y - 5}" width="${barW}" height="4" rx="2"/>` +
+        `<rect class="${tierClass(accent)}" x="${-barW}" y="${STEP_Y - 5}" width="${Math.max(2, Math.round(barW * progress))}" height="4" rx="2"/>`
   const kind = kindOf(a)
   const failed = a.status === 'failed' ? S.failed : ''
   const chip = a.model ? chipOf(modelName(a.model), modelTone(a.model)) : { width: 0, body: '' }
@@ -437,9 +461,8 @@ const detailsOf = (textW: number, a: AgentRun, tier: Tier, accent: Tier): string
   return (
     (hasChip ? chip.body : '') +
     (words ? `<text x="${r1(x)}" y="12" font-size="11">${words}</text>` : '') +
-    stats.body +
     (steps && stepsW > 30 ? `<text class="s" x="0" y="${STEP_Y}" font-size="11">${xml(fitText(steps, 11, stepsW))}</text>` : '') +
-    bar
+    atRight(EDGE, stats.body + bar)
   )
 }
 
@@ -468,8 +491,8 @@ export const rowDetailsSvg = (W: number, a: AgentRun, lookId: Look): string => {
   const key = runKey('details', W, a, lookId)
   const hit = cache.get(key)
   if (hit !== undefined) return hit
-  const body = `<g transform="translate(0 ${BODY_TOP})">${detailsOf(W - 4, a, tierOf(a.type), accentOfRun(a))}</g>`
-  return remember(key, svg(W, bodyHeightOf(a), inkCss(paletteOf(lookId), body, ROW_INK, ALL_TIERS), body))
+  const body = `<g transform="translate(0 ${BODY_TOP})">${detailsOf(W - EDGE, a, tierOf(a.type), accentOfRun(a))}</g>`
+  return remember(key, fluidSvg(bodyHeightOf(a), inkCss(paletteOf(lookId), body, ROW_INK, ALL_TIERS), body))
 }
 
 export const plannedSvg = (W: number, pl: Planned, lookId: Look): string => {
@@ -484,8 +507,8 @@ export const plannedSvg = (W: number, pl: Planned, lookId: Look): string => {
     `<text class="s" x="${CRAB_W}" y="18" font-size="13" font-weight="600">${xml(fitBold(`${pl.n}. ${pl.title}`, 13, textW))}</text>` +
     `<text x="${CRAB_W}" y="34" font-size="11"><tspan class="${tierClass(pl.tier)}">${xml(pl.tier)}</tspan>` +
     `<tspan class="m"> · ${xml(meta.filter(Boolean).join(' · '))}</tspan></text>` +
-    plannedMark(W - 10, 16)
-  return remember(key, svg(W, PLANNED_H, inkCss(paletteOf(lookId), body, PLANNED_INK, ALL_TIERS), body))
+    atRight(10, plannedMark(0, 16))
+  return remember(key, fluidSvg(PLANNED_H, inkCss(paletteOf(lookId), body, PLANNED_INK, ALL_TIERS), body))
 }
 
 export type StripIcon = { key: string; costume: Costume; accent: Tier; state: StripState; alt: string }
@@ -519,34 +542,37 @@ export const stripCrabSvg = (ic: StripIcon, lookId: Look, at: number): string =>
   return keepSprite(key, svg(STRIP_CELL_W, COMPACT_H, spriteCss(lookId, body, ic.costume, isRunning, ic.key, at), body))
 }
 
-const r1 = (n: number): number => Math.round(n * 10) / 10
-
 const STRIP_ORDER: readonly AgentStatus[] = ['done', 'failed', 'running']
 
 const segmentOf = (status: AgentStatus, tc: string): string =>
   status === 'failed' ? 'class="er"' : status === 'running' ? `class="${tc}" fill-opacity="${RUNNING_TINT}"` : `class="${tc}"`
 
-const stripOf = (W: number, y: number, statuses: readonly AgentStatus[], tc: string, clip = 'strip'): string => {
+type Strip = { from: Len; width: Len; about: number }
+
+const stripOf = ({ from, width, about }: Strip, y: number, statuses: readonly AgentStatus[], tc: string, clip = 'strip'): string => {
   const n = statuses.length
-  if (!n || W < 12) return ''
+  if (!n || about < 12) return ''
   const sorted = STRIP_ORDER.flatMap(s => statuses.filter(t => t === s))
-  const each = (W - SEGMENT_GAP * (n - 1)) / n
+  const gaps = SEGMENT_GAP * (n - 1)
+  const each = (about - gaps) / n
+  const along = (k: number, px: number): Len => ({ share: from.share + width.share * k, px: from.px + width.px * k + px })
   if (each >= SEGMENT_MIN) {
     const rx = r1(Math.min(SEGMENT_H / 2, each / 2))
+    const one = { share: width.share / n, px: (width.px - gaps) / n }
     return sorted
-      .map((s, i) => `<rect ${segmentOf(s, tc)} x="${r1(i * (each + SEGMENT_GAP))}" y="${y}" width="${r1(each)}" height="${SEGMENT_H}" rx="${rx}"/>`)
+      .map((s, i) => `<rect ${segmentOf(s, tc)} ${span(along(i / n, (i * SEGMENT_GAP) / n), one)} y="${y}" height="${SEGMENT_H}" rx="${rx}"/>`)
       .join('')
   }
-  let x = 0
+  let done = 0
   const parts = STRIP_ORDER.map(s => {
-    const w = (W * statuses.filter(t => t === s).length) / n
-    const part = w > 0 ? `<rect ${segmentOf(s, tc)} x="${r1(x)}" y="${y}" width="${r1(w)}" height="${SEGMENT_H}"/>` : ''
-    x += w
+    const k = statuses.filter(t => t === s).length / n
+    const part = k > 0 ? `<rect ${segmentOf(s, tc)} ${span(along(done, 0), { share: width.share * k, px: width.px * k })} y="${y}" height="${SEGMENT_H}"/>` : ''
+    done += k
     return part
   }).join('')
   return (
-    `<clipPath id="${clip}"><rect x="0" y="${y}" width="${r1(W)}" height="${SEGMENT_H}" rx="${SEGMENT_H / 2}"/></clipPath>` +
-    `<g clip-path="url(#${clip})"><rect class="k" x="0" y="${y}" width="${r1(W)}" height="${SEGMENT_H}"/>${parts}</g>`
+    `<clipPath id="${clip}"><rect ${span(from, width)} y="${y}" height="${SEGMENT_H}" rx="${SEGMENT_H / 2}"/></clipPath>` +
+    `<g clip-path="url(#${clip})"><rect class="k" ${span(from, width)} y="${y}" height="${SEGMENT_H}"/>${parts}</g>`
   )
 }
 
@@ -579,16 +605,20 @@ const groupCounts = (g: Group): (readonly [string, boolean])[] =>
     ] as const
   ).filter(([text]) => Boolean(text))
 
-const phasedStripOf = (W: number, y: number, phases: readonly Phase[], tc: string): string => {
+const phasedStripOf = (about: number, y: number, phases: readonly Phase[], tc: string): string => {
   const n = phases.reduce((sum, ph) => sum + ph.runs.length, 0)
-  const each = (W - (n - phases.length) * SEGMENT_GAP - (phases.length - 1) * PHASE_GAP) / n
-  let x = 0
+  const fixed = (n - phases.length) * SEGMENT_GAP + (phases.length - 1) * PHASE_GAP
+  let before = 0
+  let gaps = 0
   return phases
     .map((ph, i) => {
-      const w = ph.runs.length * each + (ph.runs.length - 1) * SEGMENT_GAP
-      const part = `<g transform="translate(${r1(x)} 0)">${stripOf(w, y, ph.runs.map(a => a.status), tc, `strip${i}`)}</g>`
-      x += w + PHASE_GAP
-      return part
+      const k = ph.runs.length / n
+      const own = (ph.runs.length - 1) * SEGMENT_GAP
+      const from = { share: before, px: -before * (EDGE + fixed) + gaps }
+      const width = { share: k, px: -k * (EDGE + fixed) + own }
+      before += k
+      gaps += own + PHASE_GAP
+      return stripOf({ from, width, about: k * (about - fixed) + own }, y, ph.runs.map(a => a.status), tc, `strip${i}`)
     })
     .join('')
 }
@@ -600,7 +630,7 @@ export const groupBodySvg = (W: number, g: Group, lookId: Look): string => {
   const key = ['group', lookId, W, g.tone, cost, shape].join(SEP)
   const hit = cache.get(key)
   if (hit !== undefined) return hit
-  const textW = W - 4
+  const textW = W - EDGE
   const room = textW - textWidth(cost, 11) * TEXT_ROOM - 12
   const counts = groupCounts(g)
   const full = counts.map(([text]) => text).join(' · ')
@@ -610,9 +640,9 @@ export const groupBodySvg = (W: number, g: Group, lookId: Look): string => {
       : `<tspan class="s">${xml(fitText(full, 11, room))}</tspan>`
   const body =
     `<text x="0" y="12" font-size="11">${line}</text>` +
-    `<text class="m" x="${textW}" y="12" text-anchor="end" font-size="11">${xml(cost)}</text>` +
-    (g.phases.length ? phasedStripOf(textW, 20, g.phases, tierClass(g.tone)) : stripOf(textW, 20, statuses, tierClass(g.tone)))
-  return remember(key, svg(W, GROUP_BODY_H, inkCss(paletteOf(lookId), body, GROUP_INK, ALL_TIERS), body))
+    atRight(EDGE, `<text class="m" x="0" y="12" text-anchor="end" font-size="11">${xml(cost)}</text>`) +
+    (g.phases.length ? phasedStripOf(textW, 20, g.phases, tierClass(g.tone)) : stripOf({ from: { share: 0, px: 0 }, width: { share: 1, px: -EDGE }, about: textW }, 20, statuses, tierClass(g.tone)))
+  return remember(key, fluidSvg(GROUP_BODY_H, inkCss(paletteOf(lookId), body, GROUP_INK, ALL_TIERS), body))
 }
 
 export const railOf = (heights: readonly number[]): { height: number; end: number } => {
@@ -642,8 +672,8 @@ export const phaseHeadSvg = (W: number, ph: Phase, tone: Tier, lookId: Look): st
   const body =
     `<text class="${tc}" x="4" y="21" font-size="12" font-weight="600">${xml(name)}</text>` +
     dots +
-    `<text x="${W - 4}" y="21" text-anchor="end" font-size="11"><tspan class="s">${xml(count)}</tspan>${failed ? `<tspan class="er">${xml(failed)}</tspan>` : ''}</text>`
-  return remember(key, svg(W, PHASE_H, inkCss(paletteOf(lookId), body, GROUP_INK, ALL_TIERS), body))
+    atRight(EDGE, `<text x="0" y="21" text-anchor="end" font-size="11"><tspan class="s">${xml(count)}</tspan>${failed ? `<tspan class="er">${xml(failed)}</tspan>` : ''}</text>`)
+  return remember(key, fluidSvg(PHASE_H, inkCss(paletteOf(lookId), body, GROUP_INK, ALL_TIERS), body))
 }
 
 export const railSvg = (height: number, end: number, tone: Tier, lookId: Look): string => {

@@ -47,7 +47,7 @@ export const fitText = (s: string, size: number, maxW: number): string => {
   return s
 }
 
-const BOLD_EM = 1.08
+export const BOLD_EM = 1.08
 
 export const fitBold = (s: string, size: number, maxW: number): string => fitText(s, size * BOLD_EM, maxW)
 

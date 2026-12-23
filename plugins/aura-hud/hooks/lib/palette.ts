@@ -171,6 +171,7 @@ const INK_RULES = {
   m: (i: Ink) => `.m{fill:${i.muted}}`,
   k: (i: Ink) => `.k{fill:${i.track}}`,
   ln: (i: Ink) => `.ln{stroke:${i.line}}`,
+  lf: (i: Ink) => `.lf{fill:${i.line}}`,
   tile: (i: Ink) => `.tile{fill:${i.tile}}`,
   ok: (i: Ink) => `.ok{stroke:${i.ok}}`,
   no: (i: Ink) => `.no{stroke:${i.fail}}`,
