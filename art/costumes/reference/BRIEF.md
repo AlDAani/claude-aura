@@ -27,6 +27,8 @@ The panel draws a sprite at about 33×29 screen pixels, so one sprite pixel is a
 
 ## Series: 8 per model
 
+Since 1.13.0 twelve slots hold Astra's costumes with poses, from `../astra/encore/`, imported by `../import-poses.mjs`. The table below is the earlier plan; the list the panel uses is `COSTUMES_BY_MODEL` in `plugins/aura-hud/hooks/lib/runs.ts`.
+
 Rows marked "exists" are already drawn in code and don't need generating. Rows marked "replace" are weak at real size and get a new costume from `NEW-COSTUMES.md` in the same slot.
 
 | File | Costume line for the prompt |

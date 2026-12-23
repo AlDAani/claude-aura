@@ -5,6 +5,7 @@ import type { SessionMessage } from 'claude-code'
 import type { AgentRun } from '../types'
 
 import { importedCostumes } from '../hooks/lib/generated-costumes'
+import { posedCostumes } from '../hooks/lib/generated-poses'
 import {
   CRAB_W,
   bodyHeightOf,
@@ -262,8 +263,10 @@ describe('drawing', () => {
   })
 
   test('imported art uses safe runtime bounds and keeps the canonical crab plus its tier CSS', () => {
-    expect(Object.keys(importedCostumes)).toHaveLength(26)
-    for (const art of Object.values(importedCostumes)) {
+    expect(Object.keys(importedCostumes)).toHaveLength(14)
+    expect(Object.keys(posedCostumes)).toHaveLength(12)
+    const posed = Object.values(posedCostumes).flatMap(({ still, poses }) => poses.map(pose => [...still, ...pose]))
+    for (const art of [...Object.values(importedCostumes), ...posed]) {
       let accents = 0
       let cells = 0
       for (const [color, runs] of art) {
@@ -284,6 +287,32 @@ describe('drawing', () => {
     const icon = rowCrabSvg(run({ type: 'general-purpose', model: 'claude-fable-5-1', costume: 'fable-wizard' }), 'claude', 0)
     expect(icon).toContain('M7 10h16v12h-16z')
     expect(icon).toContain('.tf{fill:')
+  })
+
+  test('every costume in a series is drawn, and no drawn costume is left out', () => {
+    const inSeries = new Set<string>(Object.values(COSTUMES_BY_MODEL).flat())
+    expect(inSeries.size).toBe(32)
+    const drawnInCode = ['fable-astronaut', 'opus-detective', 'opus-engineer', 'sonnet-chef', 'haiku-racer', 'haiku-pirate']
+    expect([...drawnInCode, ...Object.keys(importedCostumes), ...Object.keys(posedCostumes)].sort()).toEqual([...inSeries].sort())
+  })
+
+  test('a posed crab shows one pose at a time while it works, and only the resting one after', () => {
+    for (const [costume, { poses, beats }] of Object.entries(posedCostumes)) {
+      expect(beats).toHaveLength(24)
+      expect(beats[0]).toBe('0')
+      const working = rowCrabSvg(run({ id: `${costume}-w`, costume }), 'claude', 0)
+      const finished = rowCrabSvg(run({ id: `${costume}-d`, costume, status: 'done', endedAt: 5_000 }), 'claude', 0)
+      const shownAt = (pose: number, beat: number): number => {
+        const frames = [...(working.split(`@keyframes ${costume}-${pose}{`)[1]?.split('}}')[0] ?? '').matchAll(/([\d.]+)%\{visibility:(\w+)/g)]
+        return frames.filter(([, percent]) => Number(percent) <= (beat / 24) * 100 + 0.01).at(-1)?.[2] === 'visible' ? 1 : 0
+      }
+      for (let beat = 0; beat < 24; beat += 1) {
+        expect(poses.map((_, pose) => shownAt(pose, beat))).toEqual(poses.map((_, pose) => (Number(beats[beat]) === pose ? 1 : 0)))
+      }
+      expect(working).toContain('<g class="p1" visibility="hidden">')
+      expect(finished).toContain('<g class="p0">')
+      expect(finished).not.toMatch(/class="p[12]"|@keyframes/)
+    }
   })
 
   test('the costume accent of a worker wears its own tier colour', () => {
@@ -535,7 +564,7 @@ describe('drawing', () => {
     const live = rowCrabSvg(run({ id: 'beat', status: 'running' }), 'claude', 0)
     const css = crabCss(costumes) + live
     expect(css).not.toMatch(/ease|linear|cubic-bezier/)
-    const periods = [...css.matchAll(/animation:(\w+) ([\d.]+)s ([^;}]+)/g)]
+    const periods = [...css.matchAll(/animation:([\w-]+) ([\d.]+)s ([^;}]+)/g)]
     expect(periods.length).toBeGreaterThan(8)
     for (const [, name, seconds, rest] of periods) {
       expect(rest).toContain('steps(1)')

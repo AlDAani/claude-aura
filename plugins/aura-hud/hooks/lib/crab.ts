@@ -1,6 +1,8 @@
 import type { Tier } from '../../types'
 
 import { importedCostumes } from './generated-costumes'
+import type { ImportedCostumeArt } from './generated-costumes'
+import { posedCostumes } from './generated-poses'
 import { tierClass } from './palette'
 import type { Costume } from './runs'
 import { stableIndex } from './runs'
@@ -31,11 +33,9 @@ const mergedRuns = (runs: string): Rect[] => {
   return merged
 }
 
-const drawImported = (f: Fill, name: string): void => {
-  const art = importedCostumes[name]
-  if (!art) return
+const drawImported = (f: Fill, art: ImportedCostumeArt, group?: string): void => {
   for (const [color, runs] of art) {
-    for (const r of mergedRuns(runs)) f(r.x, r.y, r.w, r.h, color === '#00ffff' ? TIER : color)
+    for (const r of mergedRuns(runs)) f(r.x, r.y, r.w, r.h, color === '#00ffff' ? TIER : color, group)
   }
 }
 
@@ -199,9 +199,19 @@ for (const [name, legacy] of Object.entries(LEGACY_COSTUME_ART)) {
   if (draw) COSTUMES.set(name as Costume, draw)
 }
 
-for (const name of Object.keys(importedCostumes)) {
+for (const [name, art] of Object.entries(importedCostumes)) {
   COSTUMES.set(name as Costume, f => {
-    drawImported(f, name)
+    drawImported(f, art)
+    crabBody(f)
+  })
+}
+
+const OTHER_POSE = /^p[1-9]$/
+
+for (const [name, { still, poses }] of Object.entries(posedCostumes)) {
+  COSTUMES.set(name as Costume, f => {
+    drawImported(f, still)
+    poses.forEach((art, pose) => drawImported(f, art, `p${pose}`))
     crabBody(f)
   })
 }
@@ -218,8 +228,8 @@ type Layer = Map<string, string[]>
 
 const innerCache = new Map<string, string>()
 
-const innerOf = (costume: Costume, accent: Tier): string => {
-  const cacheKey = `${costume}|${accent}`
+const innerOf = (costume: Costume, accent: Tier, isWalking: boolean): string => {
+  const cacheKey = [costume, accent, isWalking].join('|')
   const hit = innerCache.get(cacheKey)
   if (hit !== undefined) return hit
   const groups = new Map<string, Layer>([['bd', new Map()]])
@@ -237,8 +247,8 @@ const innerOf = (costume: Costume, accent: Tier): string => {
     [...(groups.get(name) ?? new Map<string, string[]>())]
       .map(([color, segs]) => `<path ${color === TIER ? `class="${tier}"` : `fill="${color}"`} d="${segs.join('')}"/>`)
       .join('')
-  const group = (name: string): string => `<g class="${name}">${paint(name)}</g>`
-  const props = [...groups.keys()].filter(k => k !== 'bd' && k !== 'la' && k !== 'lb')
+  const group = (name: string): string => `<g class="${name}"${OTHER_POSE.test(name) ? ' visibility="hidden"' : ''}>${paint(name)}</g>`
+  const props = [...groups.keys()].filter(k => k !== 'bd' && k !== 'la' && k !== 'lb' && (isWalking || !OTHER_POSE.test(k)))
   const inner = `<g class="bd">${paint('bd')}${props.map(group).join('')}</g>${group('la')}${group('lb')}`
   innerCache.set(cacheKey, inner)
   return inner
@@ -254,7 +264,7 @@ export const crab = (
   accent: Tier = tierOfCostume(costume),
 ): string =>
   `<g transform="translate(${x},${y}) scale(${scale})"${isDim ? ' opacity="0.45"' : ''} shape-rendering="crispEdges">` +
-  `<g class="c-${costume}${isWalking ? ' run' : ''}">${innerOf(costume, accent)}</g></g>`
+  `<g class="c-${costume}${isWalking ? ' run' : ''}">${innerOf(costume, accent, isWalking)}</g></g>`
 
 export const LOOP_MS = 4800
 const BEAT_MS = 400
@@ -310,6 +320,20 @@ const PROPS: Readonly<Record<string, string>> = {
   other: '',
 }
 
+const poseCss = (costume: Costume): string => {
+  const posed = posedCostumes[costume]
+  if (!posed) return ''
+  const beats = [...posed.beats].map(Number)
+  const beatMs = LOOP_MS / beats.length
+  return posed.poses
+    .map((_, pose) => {
+      const shown = beats.map(beat => (beat === pose ? 'visible' : 'hidden'))
+      const frames = shown.flatMap((v, i) => (i === 0 || v !== shown[i - 1] ? [`${+(((i * beatMs) / LOOP_MS) * 100).toFixed(3)}%{visibility:${v}}`] : []))
+      return `.c-${costume}.run .p${pose}{animation:${loop(`${costume}-${pose}`, LOOP_MS)}}@keyframes ${costume}-${pose}{${frames.join('')}}`
+    })
+    .join('')
+}
+
 const animatedAs = (costume: Costume): Costume => LEGACY_COSTUME_ART[costume] ?? costume
 
 const phaseCss = (phaseMs: number): string =>
@@ -323,7 +347,7 @@ export const crabCss = (walking: Iterable<Costume>, phaseMs = 0): string => {
   const propCss = [...kinds]
     .map(costume => {
       const original = animatedAs(costume)
-      return (PROPS[original] ?? '').replaceAll(`.c-${original}`, `.c-${costume}`)
+      return (PROPS[original] ?? '').replaceAll(`.c-${original}`, `.c-${costume}`) + poseCss(costume)
     })
     .join('')
   return WALK + propCss + blink + phaseCss(phaseMs) + REDUCED

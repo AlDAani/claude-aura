@@ -33,10 +33,10 @@ export const kindOf = (a: AgentRun): string => {
 }
 
 export const COSTUMES_BY_MODEL = {
-  fable: ['fable-wizard', 'fable-astronaut', 'fable-knight', 'fable-royal', 'fable-oracle', 'fable-dragon', 'fable-alchemist', 'fable-stargazer'],
-  opus: ['opus-detective', 'opus-engineer', 'opus-professor', 'opus-surgeon', 'opus-judge', 'opus-captain', 'opus-scientist', 'opus-conductor'],
-  sonnet: ['sonnet-chef', 'sonnet-painter', 'sonnet-poet', 'sonnet-musician', 'sonnet-barista', 'sonnet-gardener', 'sonnet-photographer', 'sonnet-dj'],
-  haiku: ['haiku-racer', 'haiku-pirate', 'haiku-skater', 'haiku-ninja', 'haiku-courier', 'haiku-sprinter', 'haiku-surfer', 'haiku-pilot'],
+  fable: ['fable-wizard', 'fable-astronaut', 'fable-knight', 'fable-royal', 'fable-oracle', 'fable-dragon', 'fable-mushroom', 'fable-moon'],
+  opus: ['opus-detective', 'opus-engineer', 'opus-train', 'opus-surgeon', 'opus-bulb', 'opus-captain', 'opus-scientist', 'opus-robot'],
+  sonnet: ['sonnet-chef', 'sonnet-painter', 'sonnet-poet', 'sonnet-music', 'sonnet-heart', 'sonnet-gardener', 'sonnet-boat', 'sonnet-dj'],
+  haiku: ['haiku-racer', 'haiku-pirate', 'haiku-sprout', 'haiku-duck', 'haiku-courier', 'haiku-bunny', 'haiku-surfer', 'haiku-pilot'],
 } as const
 
 type ModelFamily = keyof typeof COSTUMES_BY_MODEL
