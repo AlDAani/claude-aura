@@ -7,6 +7,7 @@ import { MAX_NOTE, MAX_STEPS, MAX_TASK_TITLE, MAX_TASKS, MAX_TITLE, PHASES, WORK
 import { blank, isNewFlow, label, merge, readProgress, readStep, workerFlow } from './lib/flow'
 import { historyOf } from './lib/history'
 import type { History } from './lib/history'
+import { agentLogPaths, messagesIn, spansOf, withoutImages } from './lib/transcript'
 import { compactWindowsOf, contextPercentOf } from './lib/model'
 import type { CompactWindows, ContextFill } from './lib/model'
 import type { Ledger } from './lib/runs'
@@ -42,12 +43,15 @@ const STEP_TOOL = 'mcp__aura-hud__step'
 const PANE = 'aura-agents'
 const LOOK_KEY = 'look'
 const HISTORY_ITEMS = 150
+const LOG_HEAD = 256 * 1024
+const LOG_PIECE = 4 * 1024 * 1024
+const LOG_LIMIT = { running: 2 * LOG_PIECE, finished: 8 * LOG_PIECE } as const
 const HISTORY_CACHE = 24
 const REVEAL_AFTER_MS = 60
 const RECOUNT_AFTER_MS = [400, 2_500] as const
 const RECOUNT_EVERY_MS = 5_000
 
-const histories = new Map<string, { key: string; found: History | string }>()
+const histories = new Map<string, { key: string; found: History }>()
 const recounted = { at: Number.NEGATIVE_INFINITY }
 const limits: { byModel: CompactWindows; main: { window: number; limit: number; at: number } } = {
   byModel: {},
@@ -128,12 +132,31 @@ async function joinWorkflow($: EngineInterface, note: WorkflowNote): Promise<str
   return workflowIdOf(await update($, workflows, list => noteWorkflow(list, note, at)), note)
 }
 
-async function historyFor($: EngineInterface, run: AgentRun, agentId: string): Promise<History | string> {
+async function savedHistory($: EngineInterface, run: AgentRun, agentId: string): Promise<History | null> {
+  const { transcriptPath } = await $.session.info()
+  const runId = (await read($, workflows)).find(w => w.id === run.workflow)?.runId ?? ''
+  for (const path of agentLogPaths(transcriptPath, runId, agentId)) {
+    if (!(await $.fs.exists(path))) continue
+    const { size } = await $.fs.stat(path)
+    const limit = run.status === 'running' ? LOG_LIMIT.running : LOG_LIMIT.finished
+    let log = ''
+    for (const span of spansOf(size, limit, LOG_PIECE)) log += withoutImages(await $.fs.read(path, span))
+    const messages = messagesIn(withoutImages(log))
+    if (size <= limit) return historyOf(messages, HISTORY_ITEMS)
+    const head = await $.fs.read(path, { offset: 0, length: LOG_HEAD })
+    const first = messagesIn(head.slice(0, head.indexOf('\n') + 1)).slice(0, 1)
+    return { ...historyOf([...first, ...messages], HISTORY_ITEMS), isPartial: true }
+  }
+  return null
+}
+
+async function historyFor($: EngineInterface, run: AgentRun, agentId: string): Promise<History | null> {
   const key = [run.steps, run.status, run.round, run.stepDone ?? ''].join('|')
   const hit = histories.get(run.id)
   if (hit?.key === key) return hit.found
-  const read = await $.session.messages({ agentId })
-  const found = 'deny' in read ? read.deny : historyOf(read, HISTORY_ITEMS)
+  const asked = await $.session.messages({ agentId })
+  const found = 'deny' in asked ? await savedHistory($, run, agentId).catch(() => null) : historyOf(asked, HISTORY_ITEMS)
+  if (!found) return null
   if (histories.size >= HISTORY_CACHE) histories.clear()
   histories.set(run.id, { key, found })
   return found
@@ -365,15 +388,14 @@ export const register: Register = on => {
     const at = await $.clock.now()
     const opened = p.openRun ? list.find(a => a.id === p.openRun) : undefined
     if (opened?.agentId) {
-      const found = await historyFor($, opened, opened.agentId).catch(() => '')
+      const found = await historyFor($, opened, opened.agentId).catch(() => null)
       return historyTree(
         ui,
         {
           surface: e.surface,
           run: opened,
           workflow: workflowNameOf(records, opened.workflow),
-          history: typeof found === 'string' ? null : found,
-          deny: typeof found === 'string' ? found : '',
+          history: found,
           isBriefOpen: Boolean(p.isBriefOpen),
           look: lookId,
           at,
@@ -406,7 +428,8 @@ export const register: Register = on => {
         toggleSection: key => update($, panel, prev => toggledSection(prev, key)),
         toggleGroup: (id, isOpen) => update($, panel, prev => ({ ...prev, openGroups: withOpen(prev.openGroups, id, !isOpen) })),
         openRun: id => {
-          void update($, panel, prev => ({ ...prev, openRun: id, isBriefOpen: false })).then(() => quietly(() => reveal($, 'end', 'end')))
+          const edge = list.find(a => a.id === id)?.status === 'running' ? 'end' : 'start'
+          void update($, panel, prev => ({ ...prev, openRun: id, isBriefOpen: false })).then(() => quietly(() => reveal($, edge, edge)))
         },
       },
     )

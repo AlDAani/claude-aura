@@ -27,6 +27,7 @@ import {
   rowCrabSvg,
   rowDetailsSvg,
   rowHeightOf,
+  ruleSvg,
   SECTION_H,
   SECTION_ICON_W,
   sectionIconSvg,
@@ -49,6 +50,7 @@ import type { Group, GroupLine, Item, SectionNote } from '../lib/workflows'
 const FILL_GLYPH = '\u2003'
 const FILL_EM_MAX = 16
 const HOVER_TINT = 'rgba(128,128,128,.12)'
+export const CARD_LINE = 'rgba(128,128,128,.24)'
 const CLEAR = '#00000000'
 const OPEN_GLYPH = '›'
 const OPEN_W = 3
@@ -59,7 +61,10 @@ const SHUT = ' ▸'
 const SECTION_GLYPH: Readonly<Record<SectionKey, string>> = { running: '●', finished: '✓', planned: '◷' }
 const STRIP_GLYPHS = 30
 
-type Chrome = { iconOf: (key: SectionKey) => RenderChildren }
+type Chrome = { iconOf: (key: SectionKey) => RenderChildren; listOf: (key: SectionKey, rows: RenderChildren[]) => RenderChildren[] }
+
+export const CARD_LINES = 2
+const ROW_PAD = 6
 
 export const stateWord = (status: AgentStatus): string =>
   status === 'running' ? S.isRunning : status === 'failed' ? S.isFailed : S.isFinished
@@ -184,17 +189,18 @@ export const paneTree = (ui: Elements[RenderSurface], v: PaneView, act: PaneActi
       </Box>
     ),
     sections.running.length > 0 && sectionHead('running', S.running, running.length, noteOf(sections.running), chrome),
-    ...(isFolded(p, 'running') ? [] : sections.running.map(itemOf)),
+    ...(isFolded(p, 'running') ? [] : chrome.listOf('running', sections.running.map(itemOf))),
     sections.finished.length > 0 && sectionHead('finished', S.finished, sections.finishedAgents, noteOf(sections.finished), chrome),
-    ...(isFolded(p, 'finished') ? [] : finished.map(itemOf)),
+    ...(isFolded(p, 'finished') ? [] : chrome.listOf('finished', finished.map(itemOf))),
     earlier,
     planned.length > 0 && sectionHead('planned', S.planned, planned.length, null, chrome),
-    ...(isFolded(p, 'planned') ? [] : planned.map((_, n) => plannedOne(n))),
+    ...(isFolded(p, 'planned') ? [] : chrome.listOf('planned', planned.map((_, n) => plannedOne(n)))),
   ]
 
   if (isDesktop && 'Svg' in ui) {
     const { Svg } = ui
     const W = paneWidth(v.bodyColumns)
+    const inner = W - CARD_LINES - ROW_PAD * 2
     const palette = paletteOf(lookId)
     const viewToggle = (
       <Button
@@ -217,11 +223,11 @@ export const paneTree = (ui: Elements[RenderSurface], v: PaneView, act: PaneActi
       )
       return [half(key, { left: 0 }), half(`${key}-end`, { right: 0 })]
     }
-    const runRow = (a: AgentRun, width: number, name = a.description || a.type) => {
+    const runRow = (a: AgentRun, width: number, name = a.description || a.type, isNested = false) => {
       const bodyW = width - CRAB_W
       const agentId = a.agentId
       return (
-        <Box key={`row-${a.id}`} flexDirection="row" hover={agentId ? { backgroundColor: HOVER_TINT } : undefined}>
+        <Box key={`row-${a.id}`} flexDirection="row" paddingLeft={isNested ? 0 : 'xs'} paddingRight="xs" hover={agentId ? { backgroundColor: HOVER_TINT } : undefined}>
           <Box flexShrink={0}>
             <Svg source={rowCrabSvg(a, lookId, at)} alt={`${tierOf(a.type)} crab, ${stateWord(a.status)}`} width={CRAB_W} height={rowHeightOf(a)} />
           </Box>
@@ -254,25 +260,25 @@ export const paneTree = (ui: Elements[RenderSurface], v: PaneView, act: PaneActi
       const isPhased = g.phases.length > 0
       const lineOf = (l: GroupLine) =>
         l.kind === 'phase' ? (
-          <Box key={`ph-${g.id}-${l.phase.name}`} flexDirection="row">
+          <Box key={`ph-${g.id}-${l.phase.name}`} flexDirection="column" paddingRight="xs">
             <Svg
-              source={phaseHeadSvg(W - RAIL_W, l.phase, g.tone, lookId)}
+              source={phaseHeadSvg(inner - RAIL_W, l.phase, g.tone, lookId)}
               alt={`${l.phase.name}: ${l.phase.done + l.phase.failed} of ${l.phase.runs.length} ${plural(l.phase.runs.length, 'agent', 'agents')} finished`}
               width={FLUID_W}
               height={PHASE_H}
             />
           </Box>
         ) : (
-          runRow(l.run, W - RAIL_W, shortTitleOf(l.run, isPhased))
+          runRow(l.run, inner - RAIL_W, shortTitleOf(l.run, isPhased), true)
         )
-      const bodyW = W - CRAB_W
+      const bodyW = inner - CRAB_W
       return (
         <Box key={`wf-${g.id}`} flexDirection="column">
-          <Box key={`wf-head-${g.id}`} flexDirection="row" hover={{ backgroundColor: HOVER_TINT }}>
+          <Box key={`wf-head-${g.id}`} flexDirection="row" paddingX="xs" paddingTop="sm" hover={{ backgroundColor: HOVER_TINT }}>
             <Box flexShrink={0}>
               <Svg source={groupIconSvg(g.tone, rows.length > 0, lookId)} alt={S.workflowWord} width={CRAB_W} height={GROUP_H} />
             </Box>
-            <Box flexDirection="column" flexGrow={1} width={0} paddingTop="xs">
+            <Box flexDirection="column" flexGrow={1} width={0}>
               <Box flexDirection="row" alignItems="center" gap="xs">
                 <Text bold wrap="truncate-end">
                   {g.name}
@@ -286,7 +292,7 @@ export const paneTree = (ui: Elements[RenderSurface], v: PaneView, act: PaneActi
             {wholeRow(`fold-${g.id}`, g.name, W, () => act.toggleGroup(g.id, isOpen))}
           </Box>
           {rows.length > 0 && (
-            <Box flexDirection="row">
+            <Box flexDirection="row" paddingLeft="xs" paddingBottom="xs">
               <Box flexShrink={0}>
                 <Svg
                   source={railSvg(rail.height, rail.end, g.tone, lookId)}
@@ -303,17 +309,13 @@ export const paneTree = (ui: Elements[RenderSurface], v: PaneView, act: PaneActi
         </Box>
       )
     }
-    const itemOf = (it: Item) => (it.kind === 'group' ? groupBlock(it.group) : runRow(it.run, W))
+    const itemOf = (it: Item) => (it.kind === 'group' ? groupBlock(it.group) : runRow(it.run, inner))
     const plannedOne = (n: number) => {
       const pl = planned[n]
       return pl ? (
-        <Svg
-          key={`plan-${pl.n}`}
-          source={plannedSvg(W, pl, lookId)}
-          alt={`${pl.n}. ${pl.title}: ${pl.tier}, ${S.isPlanned}`}
-          width={FLUID_W}
-          height={PLANNED_H}
-        />
+        <Box key={`plan-${pl.n}`} flexDirection="column" paddingX="xs">
+          <Svg source={plannedSvg(inner, pl, lookId)} alt={`${pl.n}. ${pl.title}: ${pl.tier}, ${S.isPlanned}`} width={FLUID_W} height={PLANNED_H} />
+        </Box>
       ) : null
     }
 
@@ -373,6 +375,14 @@ export const paneTree = (ui: Elements[RenderSurface], v: PaneView, act: PaneActi
         />
         {body(itemOf, plannedOne, {
           iconOf: key => <Svg source={sectionIconSvg(key, lookId)} alt={key} width={SECTION_ICON_W} height={SECTION_H} />,
+          listOf: (key, rows) =>
+            rows.length
+              ? [
+                  <Box key={`list-${key}`} flexDirection="column" borderStyle="round" borderColor={CARD_LINE} padding={0} overflow="hidden">
+                    {rows.flatMap((one, n) => (n ? [<Svg key={`rule-${key}-${n}`} source={ruleSvg(CRAB_W + ROW_PAD, lookId)} alt="" width={FLUID_W} height={1} />, one] : [one]))}
+                  </Box>,
+                ]
+              : [],
         })}
       </Box>
     )
@@ -521,6 +531,7 @@ export const paneTree = (ui: Elements[RenderSurface], v: PaneView, act: PaneActi
       ) : (
         <Box flexDirection="column" marginTop={1}>
           {body(itemText, plannedText, {
+            listOf: (_, rows) => rows,
             iconOf: key => (
               <Text color={key === 'running' ? tierHex(palette, 'heavy') : key === 'finished' ? 'success' : undefined} dimColor={key === 'planned'}>
                 {SECTION_GLYPH[key]}

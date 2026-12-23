@@ -31,7 +31,8 @@ import { crabPhase, LOOP_MS } from '../hooks/lib/crab'
 import { blank, label, merge, readProgress, readStep } from '../hooks/lib/flow'
 import { fitBold, fitText, fmtCost, fmtSpan, textWidth } from '../hooks/lib/format'
 import { toolsHeight, toolsSvg } from '../hooks/lib/draw-history'
-import { historyOf, toolName } from '../hooks/lib/history'
+import { briefOf, commandLine, historyOf, toolName } from '../hooks/lib/history'
+import { agentLogPaths, messagesIn, spansOf, withoutImages } from '../hooks/lib/transcript'
 import type { ToolItem } from '../hooks/lib/history'
 import { compactWindowsOf, contextPercentOf, costOf, modelName, modelTone, ratesOf, windowOf } from '../hooks/lib/model'
 import { lookOfTheme, paletteCss, paletteOf } from '../hooks/lib/palette'
@@ -663,7 +664,7 @@ describe('agent history', () => {
         tool: 'Bash',
         title: 'Run web unit tests',
         isCode: false,
-        detail: 'cd /repo && npm run test -w web 2>&1 | grep -E "Test Files|Tests "',
+        detail: 'npm run test -w web 2>&1 | grep -E "Test Files|Tests "',
         outcome: 'Test Files  302 passed (302) · Tests  5486 passed (5486)',
       }),
     )
@@ -684,6 +685,71 @@ describe('agent history', () => {
     const h = historyOf([{ role: 'user', text: 'Go', toolUses: [] }, { role: 'assistant', text: '', toolUses: [handback] }], 100)
     expect(h.blocks).toEqual([{ kind: 'say', text: 'All three files are done.\n\nEvery check passed.', isReport: true }])
     expect(h.tools).toBe(0)
+  })
+
+  test('a structured answer becomes the report, field by field', () => {
+    const answer = { tool_use_id: 's', tool: 'StructuredOutput', input: { verdict: 'ok', fixed: [{ id: 'f1', what: 'Label moved' }], left: [] }, text: 'done' }
+    const h = historyOf([{ role: 'user', text: 'Go', toolUses: [] }, { role: 'assistant', text: '', toolUses: [answer] }], 100)
+    expect(h.blocks).toEqual([{ kind: 'say', text: '**verdict**: ok\n\n**fixed** (1)\n\n- f1: Label moved\n\n**left**: none', isReport: true }])
+    expect(h.tools).toBe(0)
+  })
+
+  test('commands lose their folder and variable lead-in, and nothing else', () => {
+    expect(commandLine('cd /repo && D=/tmp/x; npm test')).toBe('npm test')
+    expect(commandLine('S="/a b"\ncd "$S"\nls -la')).toBe('ls -la')
+    expect(commandLine('CI=1 npm test')).toBe('CI=1 npm test')
+    expect(commandLine('cd /repo')).toBe('cd /repo')
+    expect(commandLine('cd /repo &&')).toBe('cd /repo &&')
+  })
+
+  test('the brief drops the workflow preamble and its indent', () => {
+    expect(briefOf('[Workflow harness — computed task] The task follows:\n  Fix it.\n    - one\n  Done.')).toBe('Fix it.\n  - one\nDone.')
+    expect(briefOf('[Workflow harness — computed task] only this')).toBe('[Workflow harness — computed task] only this')
+    expect(briefOf('Fix it.\n  - one')).toBe('Fix it.\n  - one')
+  })
+
+  test('a saved transcript reads back as messages, past broken and foreign lines', () => {
+    const log = [
+      { type: 'user', message: { role: 'user', content: 'Fix it' } },
+      { type: 'attachment', attachment: {} },
+      { type: 'api-request-blob', message: { role: 'user', content: 'internal' } },
+      { type: 'user', isMeta: true, message: { role: 'user', content: 'meta' } },
+      { type: 'assistant', message: { role: 'assistant', content: [{ type: 'thinking', thinking: 'x' }, { type: 'text', text: 'On it.' }] } },
+      { type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: 'u1', name: 'Read', input: { file_path: '/repo/a.ts' } }, { type: 'tool_use', id: 'u2', name: 'Bash', input: { command: 'x' } }] } },
+      { type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'u1', content: [{ type: 'text', text: '1\ta' }] }] } },
+    ].map(row => JSON.stringify(row))
+    const messages = messagesIn(['{"cut', ...log, 'null', ''].join('\n'))
+    const h = historyOf(messages, 100)
+    expect(h.brief).toBe('Fix it')
+    expect(h.blocks.map(b => b.kind)).toEqual(['say', 'tools'])
+    const calls = h.blocks[1]
+    expect(calls?.kind === 'tools' ? calls.items.map(it => [it.tool, it.state, it.meta]) : []).toEqual([
+      ['Read', 'ok', '1 lines'],
+      ['Bash', 'running', ''],
+    ])
+  })
+
+  test('a big transcript is read in pieces, keeping its newest part and dropping its images', () => {
+    expect(spansOf(10, 100, 4)).toEqual([{ offset: 0, length: 4 }, { offset: 4, length: 4 }, { offset: 8, length: 2 }])
+    expect(spansOf(10, 6, 4)).toEqual([{ offset: 4, length: 4 }, { offset: 8, length: 2 }])
+    expect(spansOf(0, 6, 4)).toEqual([])
+    const image = JSON.stringify({ type: 'image', source: { type: 'base64', data: 'iVBOR/+='.repeat(100) } })
+    expect(withoutImages(image)).toBe('{"type":"image","source":{"type":"base64","data":""}}')
+    const cut = image.length / 2
+    expect(withoutImages(withoutImages(image.slice(0, cut)) + withoutImages(image.slice(cut)))).toBe('{"type":"image","source":{"type":"base64","data":""}}')
+    expect(withoutImages('{"data":"short"}')).toBe('{"data":"short"}')
+  })
+
+  test('a transcript is only looked for inside the session folder', () => {
+    expect(agentLogPaths('/p/s1.jsonl', 'wf_1-a', 'a1')).toEqual(['/p/s1/subagents/workflows/wf_1-a/agent-a1.jsonl', '/p/s1/subagents/agent-a1.jsonl'])
+    expect(agentLogPaths('/p/s1.jsonl', '../x', 'a1')).toEqual(['/p/s1/subagents/agent-a1.jsonl'])
+    expect(agentLogPaths('/p/s1.jsonl', 'wf_1', '../a1')).toEqual([])
+    expect(agentLogPaths('', 'wf_1', 'a1')).toEqual([])
+  })
+
+  test('a long path keeps its file name', () => {
+    const svg = toolsSvg(300, [tool({ tool: 'Read', title: '…/very-long-folder-name/finance-rest/c-categories.png', isCode: true })], 'medium', 'claude')
+    expect(svg).toContain('c-categories.png</text>')
   })
 
   test('system reminders never show up as messages', () => {

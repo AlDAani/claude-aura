@@ -25,15 +25,49 @@ type HistoryItem = Note | ToolItem
 
 export type Block = Note | { kind: 'tools'; items: ToolItem[] }
 
-export type History = { brief: string; blocks: Block[]; hidden: number; tools: number }
+export type History = { brief: string; blocks: Block[]; hidden: number; tools: number; isPartial?: boolean }
 
 const STEP_TOOL = 'mcp__aura-hud__step'
+const ANSWER_TOOL = 'StructuredOutput'
 const MAX_LINE = 200
+const MAX_ANSWER = 6_000
 const MCP = /^mcp__(.+?)__(.+)$/
 
 const str = (v: unknown): string => (typeof v === 'string' ? v : '')
 
 export const firstLine = (s: string): string => s.trim().split('\n', 1)[0] ?? ''
+
+const LEAD_IN = /^\s*(?:cd\s+(?:"[^"]*"|'[^']*'|\S+)|\w+=(?:"[^"]*"|'[^']*'|[^\s;&]*))\s*(?:&&|;|\n)\s*/
+
+export const commandLine = (command: string): string => {
+  let rest = command
+  while (LEAD_IN.test(rest)) rest = rest.replace(LEAD_IN, '')
+  return firstLine(rest) || firstLine(command)
+}
+
+const HARNESS = '[Workflow harness'
+
+export const briefOf = (text: string): string => {
+  if (!text.startsWith(HARNESS)) return text
+  const task = text.slice(text.indexOf('\n') + 1)
+  return text.includes('\n') && task.trim() ? task.replace(/^ {2}/gm, '').trim() : text
+}
+
+const plainOf = (v: unknown): string => {
+  if (typeof v === 'string') return v
+  if (Array.isArray(v)) return v.map(plainOf).join(', ')
+  if (v && typeof v === 'object') return Object.values(v).map(plainOf).filter(Boolean).join(': ')
+  return v === null || v === undefined ? '' : String(v)
+}
+
+const answerOf = (input: Readonly<Record<string, unknown>>): string =>
+  Object.entries(input)
+    .map(([name, v]) => {
+      if (Array.isArray(v)) return v.length ? `**${name}** (${v.length})\n\n${v.map(one => `- ${plainOf(one).replace(/\s*\n\s*/g, ' ')}`).join('\n')}` : `**${name}**: none`
+      const text = plainOf(v)
+      return text.includes('\n') ? `**${name}**\n\n${text}` : `**${name}**: ${text}`
+    })
+    .join('\n\n')
 
 const shortPath = (p: string): string => {
   const parts = p.split('/').filter(Boolean)
@@ -49,7 +83,7 @@ export const toolName = (tool: string): string => {
 export const toolWhat = (tool: string, input: Readonly<Record<string, unknown>>): string => {
   switch (tool) {
     case 'Bash':
-      return firstLine(str(input.command)) || str(input.description)
+      return commandLine(str(input.command)) || str(input.description)
     case 'Read':
     case 'Write':
     case 'Edit':
@@ -125,7 +159,7 @@ const metaOf = (tool: string, result: string): string => {
 
 const summaryOf = (tool: string, input: Readonly<Record<string, unknown>>): Pick<ToolItem, 'title' | 'isCode' | 'detail'> => {
   if (tool === 'Bash') {
-    const command = firstLine(str(input.command))
+    const command = commandLine(str(input.command))
     const description = str(input.description).trim()
     return description ? { title: description, isCode: false, detail: command } : { title: command, isCode: true, detail: '' }
   }
@@ -139,6 +173,7 @@ const toolItemOf = (use: SessionMessage['toolUses'][number]): ToolItem | Note =>
     const text = str(use.input.message) || str(use.input.text) || str(use.input.result) || use.text || ''
     return { kind: 'say', text: text.trim(), isReport: true }
   }
+  if (use.tool === ANSWER_TOOL && !use.isError) return { kind: 'say', text: capText(answerOf(use.input), MAX_ANSWER), isReport: true }
   const state: ToolState = use.isError ? 'error' : use.text === undefined ? 'running' : 'ok'
   const result = use.text ?? ''
   const [plus, minus] = state === 'ok' ? editSize(use.tool, use.input) : [0, 0]
@@ -185,7 +220,7 @@ export const historyOf = (messages: readonly SessionMessage[], max: number): His
   messages.forEach((m, i) => {
     const text = m.text.replace(REMINDER, '').trim()
     if (m.role === 'user') {
-      if (i === 0) brief = text
+      if (i === 0) brief = briefOf(text)
       else if (text && !m.toolResults?.length) items.push({ kind: 'ask', text })
       return
     }

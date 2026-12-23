@@ -218,6 +218,42 @@ test('a row opens the agent history, and back returns to the list', async ($, on
   expect(asked).toContainEqual(expect.objectContaining({ agentId: 'a1' }))
 })
 
+test('a workflow agent shows the history saved on disk, and a plain note when there is none', async ($, on) => {
+  const clock = mock.clock(on, { now: 1_000 })
+  const log = [
+    { type: 'user', message: { role: 'user', content: 'Check the links' } },
+    { type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'Reading the docs folder.' }] } },
+  ]
+    .map(row => JSON.stringify(row))
+    .join('\n')
+  const path = '/p/s1/subagents/workflows/wf_links/agent-a1.jsonl'
+  let isSaved = false
+  on('ui.open', () => PLACED)
+  on('tool.call', () => launched('check-links', 'wf_links'))
+  on('agent.spawn', () => ({ agentId: 'a1', model: 'claude-opus-5-5' }))
+  on('session.messages', () => ({ value: { deny: 'no conversation of agent a1 in this session' } }))
+  on('session.info', () => ({ value: { transcriptPath: '/p/s1.jsonl' } }))
+  on('fs.exists', (_engine, e) => ({ value: isSaved && e.path === path }))
+  on('fs.stat', () => ({ value: { kind: 'file', size: log.length, mtimeMs: 1, isLink: false, version: 1 } }))
+  on('fs.read', () => ({ value: log }))
+  await $.tool.call({ tool: 'Workflow', name: 'check-links' })
+  await $.agent.spawn({ ...SPAWN, description: 'links', subagentType: 'workflow-subagent', tool_use_id: 'w1', workflow: { runId: 'wf_links', agentIndex: 1 } })
+  for (const saved of [false, true]) {
+    isSaved = saved
+    for (const surface of SURFACES) {
+      const ui = await $.ui.mount({ plugin: PLUGIN, surface, component: 'Pane', requestId: PANE, props: PANE_PROPS })
+      await ui.press({ key: 'open-a1' })
+      await clock.advance(100)
+      const opened = JSON.stringify(await ui.drawn())
+      expect(opened).not.toContain('no conversation of agent')
+      expect(opened).toContain(saved ? 'Reading the docs folder.' : 'No saved history')
+      await ui.press({ key: 'back' })
+      await clock.advance(100)
+      await ui.unmount()
+    }
+  }
+})
+
 test('the commands run beside a turn instead of waiting for it or ending it', async ($, on) => {
   const registered: { name: string; immediate?: true }[] = []
   mock.clock(on, { now: 1_000 })

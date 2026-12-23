@@ -340,11 +340,38 @@ export const headerSvg = (
   lookId: Look,
   shares: readonly ModelShare[] = [],
 ): string => {
-  const tiles = tilesOf(t, total, context)
+  const head = title
+    ? `<text class="t" x="0" y="15" font-size="14" font-weight="600">${xml(fitBold(title, 14, W))}</text>`
+    : ''
+  const body = head + tilesCard(W, title ? 28 : 0, tilesOf(t, total, context), context, shares)
+  return fluidSvg(headerHeight(W, title, total, context, shares), inkCss(paletteOf(lookId), body, HEADER_INK, ALL_TIERS), body)
+}
+
+const runTiles = (a: AgentRun, at: number): (readonly [string, string])[] => [
+  [S.agentCost, `≈${fmtCost(a.costUsd)}`],
+  [S.agentContext, `${ctxOf(a)}%`],
+  [S.tokens, fmtTokens(a.tokens)],
+  [S.agentTime, fmtSpan(Math.max(0, (a.endedAt ?? at) - a.startedAt))],
+]
+
+export const runCardHeight = (W: number): number => Math.ceil(4 / columnsOf(W * SMALLEST_FONT, 4)) * CELL_H
+
+export const runCardSvg = (W: number, a: AgentRun, at: number, lookId: Look): string => {
+  const body = tilesCard(W, 0, runTiles(a, at), ctxOf(a), [], accentOfRun(a))
+  return fluidSvg(runCardHeight(W), inkCss(paletteOf(lookId), body, HEADER_INK, ALL_TIERS), body)
+}
+
+const tilesCard = (
+  W: number,
+  top: number,
+  tiles: readonly (readonly [string, string])[],
+  context: number | null,
+  shares: readonly ModelShare[],
+  accent: Tier = 'heavy',
+): string => {
   const cols = columnsOf(W * SMALLEST_FONT, tiles.length)
   const rows = Math.ceil(tiles.length / cols)
   const cw = (W * SMALLEST_FONT) / cols
-  const top = title ? 28 : 0
   const hot = context !== null && context >= HOT_CONTEXT
   const card =
     `<rect class="tile ln" ${span({ share: 0, px: 0.5 }, { share: 1, px: -1 })} y="${top + 0.5}" height="${rows * CELL_H + (hasShares(shares) ? SHARES_H : 0) - 1}" rx="12"/>` +
@@ -354,14 +381,14 @@ export const headerSvg = (
     const y = top + Math.floor(i / cols) * CELL_H
     const room = cw - CELL_PAD * 2
     const size = valueSize(value, room)
-    const isContext = name === S.context && context !== null
+    const isContext = (name === S.context || name === S.agentContext) && context !== null
     const meterW = r1(Math.min(METER_MAX, room * 0.45))
     const at = (n: number): string => `${+((n * 100) / cols).toFixed(3)}%`
     const hasMeter = isContext && textWidth(value, size) * TEXT_ROOM + 10 + meterW <= room && meterW >= METER_MIN
     const meter = hasMeter
       ? `<svg x="${at(col + 1)}" overflow="visible"><g transform="translate(${r1(-CELL_PAD - meterW)} 0)">` +
         `<rect class="k" x="0" y="${y + 34}" width="${meterW}" height="4" rx="2"/>` +
-        `<rect class="${hot ? 'er' : tierClass('heavy')}" x="0" y="${y + 34}" width="${r1(Math.max(4, (meterW * Math.min(100, context ?? 0)) / 100))}" height="4" rx="2"/></g></svg>`
+        `<rect class="${hot ? 'er' : tierClass(accent)}" x="0" y="${y + 34}" width="${r1(Math.max(4, (meterW * Math.min(100, context ?? 0)) / 100))}" height="4" rx="2"/></g></svg>`
       : ''
     const divider = col ? `<line class="ln" x1="0" y1="${y + 12}" x2="0" y2="${y + CELL_H - 12}"/>` : ''
     return (
@@ -372,11 +399,7 @@ export const headerSvg = (
       meter
     )
   }
-  const head = title
-    ? `<text class="t" x="0" y="15" font-size="14" font-weight="600">${xml(fitBold(title, 14, W))}</text>`
-    : ''
-  const body = head + card + tiles.map(cell).join('') + (hasShares(shares) ? sharesOfWidth(W, top + rows * CELL_H, shares) : '')
-  return fluidSvg(headerHeight(W, title, total, context, shares), inkCss(paletteOf(lookId), body, HEADER_INK, ALL_TIERS), body)
+  return card + tiles.map(cell).join('') + (hasShares(shares) ? sharesOfWidth(W, top + rows * CELL_H, shares) : '')
 }
 
 const hasBar = (a: AgentRun): boolean => a.status === 'running' && progressOf(a) !== null
@@ -431,9 +454,9 @@ const statsOf = (textW: number, a: AgentRun): { width: number; body: string }[] 
   ]
 }
 
-const detailsOf = (textW: number, a: AgentRun, tier: Tier, accent: Tier): string => {
+const detailsOf = (textW: number, a: AgentRun, tier: Tier, accent: Tier, hasStats: boolean): string => {
   const tc = liveClass(tier)
-  const took = a.status !== 'running' && a.endedAt ? fmtSpan(a.endedAt - a.startedAt) : ''
+  const took = hasStats && a.status !== 'running' && a.endedAt ? fmtSpan(a.endedAt - a.startedAt) : ''
   const meta = [a.effort ?? '', a.round > 1 ? `${S.round} ${a.round}` : '', took].filter(Boolean)
   const progress = a.status === 'running' ? progressOf(a) : null
   const steps = showsSteps(a) ? `${a.stepDone ?? 0}/${a.stepTotal}${a.stepNote ? ' · ' + a.stepNote : ''}` : ''
@@ -450,7 +473,7 @@ const detailsOf = (textW: number, a: AgentRun, tier: Tier, accent: Tier): string
   const failedW = failed ? textWidth(` · ${failed}`, 11) * TEXT_ROOM : 0
   const need = chip.width + (chip.width ? CHIP_GAP : 0) + failedW
   const roomBy = (stats: { width: number }): number => textW - stats.width - (stats.width ? STAT_GAP : 0)
-  const options = statsOf(textW, a)
+  const options = hasStats ? statsOf(textW, a) : []
   const stats = options.find(o => roomBy(o) >= Math.max(LEAD_MIN, need)) ?? options.at(-1) ?? { width: 0, body: '' }
   const hasChip = chip.width > 0 && need <= roomBy(stats)
   const x = hasChip ? chip.width + CHIP_GAP : 0
@@ -491,11 +514,11 @@ export const rowCrabSvg = (a: AgentRun, lookId: Look, at: number, place = 'crab'
   return keepSprite(key, svg(CRAB_W, H, spriteCss(lookId, body, costume, isRunning, a.id, at), body))
 }
 
-export const rowDetailsSvg = (W: number, a: AgentRun, lookId: Look): string => {
-  const key = runKey('details', W, a, lookId)
+export const rowDetailsSvg = (W: number, a: AgentRun, lookId: Look, hasStats = true): string => {
+  const key = runKey(hasStats ? 'details' : 'about', W, a, lookId)
   const hit = cache.get(key)
   if (hit !== undefined) return hit
-  const body = `<g transform="translate(0 ${BODY_TOP})">${detailsOf(W - EDGE, a, tierOf(a.type), accentOfRun(a))}</g>`
+  const body = `<g transform="translate(0 ${BODY_TOP})">${detailsOf(W - EDGE, a, tierOf(a.type), accentOfRun(a), hasStats)}</g>`
   return remember(key, fluidSvg(bodyHeightOf(a), inkCss(paletteOf(lookId), body, ROW_INK, ALL_TIERS), body))
 }
 
@@ -647,6 +670,11 @@ export const groupBodySvg = (W: number, g: Group, lookId: Look): string => {
     atRight(EDGE, `<text class="m" x="0" y="12" text-anchor="end" font-size="11">${xml(cost)}</text>`) +
     (g.phases.length ? phasedStripOf(textW, 20, g.phases, tierClass(g.tone)) : stripOf({ from: { share: 0, px: 0 }, width: { share: 1, px: -EDGE }, about: textW }, 20, statuses, tierClass(g.tone)))
   return remember(key, fluidSvg(GROUP_BODY_H, inkCss(paletteOf(lookId), body, GROUP_INK, ALL_TIERS), body))
+}
+
+export const ruleSvg = (inset: number, lookId: Look): string => {
+  const body = `<rect class="lf" ${span({ share: 0, px: inset }, { share: 1, px: -inset })} y="0" height="1"/>`
+  return fluidSvg(1, inkCss(paletteOf(lookId), body, ['lf'], []), body)
 }
 
 export const railOf = (heights: readonly number[]): { height: number; end: number } => {

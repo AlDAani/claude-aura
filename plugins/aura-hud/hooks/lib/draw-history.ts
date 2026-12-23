@@ -82,15 +82,23 @@ const rightOf = (it: ToolItem, y: number): { svg: string; width: number } => {
 
 const nameWidth = (it: ToolItem): number => textWidth(it.tool, NAME_SIZE) * BOLD_EM + 0.01
 
+const PATH = /^(?:…|~)?\/\S+$/
+
+const fitPath = (path: string, size: number, width: number): string => {
+  const parts = path.replace(/^(?:…|~)?\//, '').split('/')
+  const shorter = [path, ...parts.map((_, n) => `…/${parts.slice(n).join('/')}`)]
+  return shorter.find(text => fitMono(text, size, width) === text) ?? fitMono(parts.at(-1) ?? path, size, width)
+}
+
 const fitLine = (text: string, isCode: boolean, size: number, width: number): string =>
-  isCode ? fitMono(text, size, width) : fitText(text, size, width)
+  !isCode ? fitText(text, size, width) : PATH.test(text) ? fitPath(text, size, width) : fitMono(text, size, width)
 
 export const toolsSvg = (W: number, items: readonly ToolItem[], tier: Tier, lookId: Look): string => {
   const key = [W, tier, lookId].join('|')
   const hit = memo.get(items)?.get(key)
   if (hit !== undefined) return hit
 
-  const nameW = Math.min(MAX_NAME_W, Math.max(0, ...items.map(nameWidth)))
+  const nameW = Math.max(0, ...items.map(nameWidth).filter(w => w <= MAX_NAME_W))
   const columnX = NAME_X + nameW + 10
   const H = toolsHeight(items)
   let y = 2
